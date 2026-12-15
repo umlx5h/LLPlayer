@@ -1144,6 +1144,24 @@ public class Config : NotifyPropertyChanged
         }
 
         /// <summary>
+        /// 主字幕自动选择的首选语言。
+        /// </summary>
+        public Language PreferredPrimaryLanguage
+        {
+            get => field ??= Languages.FirstOrDefault();
+            set => Set(ref field, value);
+        }
+
+        /// <summary>
+        /// 副字幕自动选择的首选语言。
+        /// </summary>
+        public Language PreferredSecondaryLanguage
+        {
+            get => field ??= Languages.Skip(1).FirstOrDefault() ?? PreferredPrimaryLanguage;
+            set => Set(ref field, value);
+        }
+
+        /// <summary>
         /// Whether to use automatic language detection
         /// </summary>
         public bool LanguageAutoDetect { get; set => Set(ref field, value); } = true;

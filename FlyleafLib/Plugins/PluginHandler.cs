@@ -399,21 +399,39 @@ public class PluginHandler
         return null;
     }
 
-    public bool SearchLocalSubtitles()
+    public IReadOnlyList<LocalSubtitleSearchIssue> LocalSubtitleSearchIssues { get; private set; } = [];
+
+    public bool SearchLocalSubtitles(bool force = false)
     {
-        if (!Playlist.Selected.SearchedLocal && Config.Subtitles.SearchLocal && (Config.Subtitles.SearchLocalOnInputType == null || Config.Subtitles.SearchLocalOnInputType.Count == 0 || Config.Subtitles.SearchLocalOnInputType.Contains(Playlist.InputType)))
+        if (Playlist.Selected != null && (force || !Playlist.Selected.SearchedLocal) && (force || Config.Subtitles.SearchLocal) && (Config.Subtitles.SearchLocalOnInputType == null || Config.Subtitles.SearchLocalOnInputType.Count == 0 || Config.Subtitles.SearchLocalOnInputType.Contains(Playlist.InputType)))
         {
             Log.Debug("[Subtitles] Searching Local");
+            var selectedItem = Playlist.Selected;
+            List<LocalSubtitleSearchIssue> issues = [];
+            LocalSubtitleSearchIssues = issues;
             var plugins = PluginsSearchLocalSubtitles.Values.OrderBy(x => x.Priority);
             foreach(var plugin in plugins)
             {
                 if (Interrupt)
                     return false;
 
-                plugin.SearchLocalSubtitles();
+                try
+                {
+                    plugin.SearchLocalSubtitles();
+                    if (plugin is ILocalSubtitleSearchDiagnostics diagnostics)
+                        issues.AddRange(diagnostics.LastSearchIssues);
+                }
+                catch (Exception exception)
+                {
+                    issues.Add(new(Playlist.Url, exception is UnauthorizedAccessException
+                        ? LocalSubtitleSearchIssueKind.AccessDenied : LocalSubtitleSearchIssueKind.ReadFailed));
+                    Log.Warn($"Local subtitle search failed ({exception.Message})");
+                }
             }
 
-            Playlist.Selected.SearchedLocal = true;
+            if (!ReferenceEquals(selectedItem, Playlist.Selected))
+                return false;
+            selectedItem.SearchedLocal = true;
 
             return true;
         }

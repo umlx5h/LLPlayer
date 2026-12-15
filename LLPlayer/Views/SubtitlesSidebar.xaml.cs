@@ -62,4 +62,11 @@ public partial class SubtitlesSidebar : UserControl
     {
         _ = WordPopupControl.OnWordClicked(e);
     }
+
+    private void SelectableTextBox_OnNonWordClicked(object? sender, EventArgs e)
+    {
+        // 空白区域复用字幕原有的时间跳转命令。
+        if (sender is SelectableTextBox { DataContext: FlyleafLib.MediaPlayer.SubtitleData sub })
+            VM.CmdSubPlay.Execute(sub.Index);
+    }
 }

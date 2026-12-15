@@ -75,13 +75,15 @@
 
             <TextBox
                 x:Name="TranslationText"
+                MaxHeight="350"
+                VerticalScrollBarVisibility="Auto"
                 IsReadOnly="True"
                 TextWrapping="Wrap"
                 HorizontalAlignment="Center"
                 materialDesign:TextFieldAssist.DecorationVisibility="Hidden"
                 BorderThickness="0"
                 Grid.Row="1"
-                FontSize="20"
+                FontSize="16"
                 Foreground="White"
                 />
         </Grid>

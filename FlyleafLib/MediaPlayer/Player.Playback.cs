@@ -464,12 +464,10 @@ partial class Player
 
     public void SubtitleDisplay(SubtitleBitmapData bitmapData, int subIndex)
     {
-        if (bitmapData.Sub.num_rects == 0)
-        {
+        // 缓存可能刚被 OCR 或换片释放，此时跳过本帧。
+        if (!bitmapData.TrySubToBitmap(false, out var snapshot))
             return;
-        }
-
-        (byte[] data, AVSubtitleRect rect) = bitmapData.SubToBitmap(false);
+        var (data, rect) = snapshot;
 
         SubtitlesFrameBitmap bitmap = new()
         {

@@ -765,6 +765,7 @@ public unsafe partial class DecoderContext : PluginHandler
         shouldDispose = true;
         Stop();
         Interrupt = true;
+        SubtitlesOCR.Dispose();
         VideoDecoder.Renderer?.Dispose();
         base.Dispose();
     }

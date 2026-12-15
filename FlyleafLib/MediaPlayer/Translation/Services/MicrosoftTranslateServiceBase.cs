@@ -69,7 +69,7 @@ public abstract class MicrosoftTranslateServiceBase : ITranslateService
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    protected MicrosoftTranslateServiceBase(MicrosoftTranslateSettings settings)
+    protected MicrosoftTranslateServiceBase(MicrosoftTranslateSettings settings, HttpClient? client = null)
     {
         ServiceType = settings.ServiceType;
 
@@ -80,11 +80,9 @@ public abstract class MicrosoftTranslateServiceBase : ITranslateService
         }
 
         _settings = settings;
-        _httpClient = new HttpClient
-        {
-            BaseAddress = new Uri(settings.Endpoint),
-            Timeout = TimeSpan.FromMilliseconds(settings.TimeoutMs)
-        };
+        _httpClient = client ?? new HttpClient();
+        _httpClient.BaseAddress = new Uri(settings.Endpoint);
+        _httpClient.Timeout = TimeSpan.FromMilliseconds(settings.TimeoutMs);
         _httpClient.DefaultRequestHeaders.Add("User-Agent", UserAgent);
     }
 
@@ -99,7 +97,7 @@ public abstract class MicrosoftTranslateServiceBase : ITranslateService
     {
         (TranslateLanguage srcLang, _) = this.TryGetLanguage(src, target);
 
-        _srcLang = ToSourceCode(srcLang.ISO6391);
+        _srcLang = ToSourceCode(srcLang.ISO6391, _settings.Regions);
         _targetLang = ToTargetCode(target);
     }
 
@@ -175,7 +173,8 @@ public abstract class MicrosoftTranslateServiceBase : ITranslateService
             {
                 Data =
                 {
-                    ["status_code"] = statusCode.ToString(),
+                    ["status_code"] = (ex is HttpRequestException { StatusCode: { } failureStatus }
+                        ? (int)failureStatus : statusCode).ToString(),
                     ["response"] = jsonResultString
                 }
             };
@@ -190,19 +189,21 @@ public abstract class MicrosoftTranslateServiceBase : ITranslateService
 
         if (!response.IsSuccessStatusCode)
         {
-            throw new InvalidOperationException($"cannot get token with {response.StatusCode}: {content}");
+            // 认证失败保留真实状态码，但不在异常中回显令牌或服务端正文。
+            throw new HttpRequestException($"Microsoft translation authentication failed (HTTP {(int)response.StatusCode}).",
+                null, response.StatusCode);
         }
 
         if (string.IsNullOrEmpty(content) || content.Count('.') != 2)
         {
-            throw new InvalidOperationException($"invalid token: {content}");
+            throw new InvalidOperationException("Microsoft translation authentication returned an invalid token.");
         }
 
         return content;
     }
 
     // ref: https://learn.microsoft.com/en-us/azure/ai-services/translator/language-support
-    private string ToSourceCode(string iso6391)
+    internal static string ToSourceCode(string iso6391, IReadOnlyDictionary<string, string> regions)
     {
         if (!DefaultRegions.TryGetValue(iso6391, out string? defaultRegion))
         {
@@ -220,10 +221,10 @@ public abstract class MicrosoftTranslateServiceBase : ITranslateService
             };
         }
 
-        return _settings.Regions.GetValueOrDefault(iso6391, defaultRegion);
+        return regions.GetValueOrDefault(iso6391, defaultRegion);
     }
 
-    private static string ToTargetCode(TargetLanguage target)
+    internal static string ToTargetCode(TargetLanguage target)
     {
         return target switch
         {

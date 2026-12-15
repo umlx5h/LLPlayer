@@ -32,6 +32,7 @@ public class Commands
 
     public ICommand OpenSubtitles           { get; set; }
     public ICommand OpenSubtitlesASR        { get; set; }
+    public ICommand ToggleASRPause          { get; set; }
     public ICommand SubtitlesOff            { get; set; }
 
     public ICommand Open                    { get; set; }
@@ -188,6 +189,7 @@ public class Commands
 
         OpenSubtitles           = new RelayCommand(OpenSubtitlesAction);
         OpenSubtitlesASR        = new RelayCommand(OpenSubtitlesASRAction);
+        ToggleASRPause          = new RelayCommandSimple(() => player.SubtitlesASR.TogglePause());
         SubtitlesOff            = new RelayCommand(SubtitlesOffAction);
 
         ForceIdle               = new RelayCommandSimple(player.Activity.ForceIdle);
@@ -347,6 +349,7 @@ public class Commands
             player.Subtitles[subIndex].Disable();
         }
 
+        player.decoder.NotifyManualSubtitleSelection();
         player.Subtitles[subIndex].EnableASR();
     }
 
@@ -355,6 +358,7 @@ public class Commands
         if (int.TryParse(input.ToString(), out var subIndex))
         {
             SubtitlesSelectedHelper.CurIndex = subIndex;
+            player.decoder.NotifyManualSubtitleSelection();
             player.Subtitles[subIndex].Disable();
         }
     }

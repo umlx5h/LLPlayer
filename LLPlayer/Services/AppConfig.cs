@@ -53,6 +53,8 @@ public class AppConfig : Bindable
 
     public AppConfigSubs Subs { get; set => Set(ref field, value); } = new();
 
+    public OpenSubtitlesSettings OpenSubtitles { get; set; } = new();
+
     public static AppConfig Load(string path)
     {
         AppConfig config = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path), GetJsonSerializerOptions())!;
@@ -139,6 +141,8 @@ public class AppConfig : Bindable
     public bool MouseSingleClickToPlay { get; set => Set(ref field, value); } = true;
     public bool MouseDoubleClickToFullScreen { get; set => Set(ref field, value); }
     public bool MouseWheelToVolumeUpDown { get; set => Set(ref field, value); } = true;
+    public bool MouseMiddleClickToSeekSubtitle { get; set => Set(ref field, value); } = true;
+    public bool MouseCtrlMiddleClickToResetZoom { get; set => Set(ref field, value); } = true;
     #endregion
 
     // TODO: L: should be move to AppConfigSubs?

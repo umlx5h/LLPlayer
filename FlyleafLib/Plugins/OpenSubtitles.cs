@@ -5,7 +5,7 @@ using Lingua;
 
 namespace FlyleafLib.Plugins;
 
-public class OpenSubtitles : PluginBase, IOpenSubtitles, ISearchLocalSubtitles
+public class OpenSubtitles : PluginBase, IOpenSubtitles, ISearchLocalSubtitles, ILocalSubtitleSearchDiagnostics
 {
     public new int Priority { get; set; } = 3000;
 
@@ -17,8 +17,6 @@ public class OpenSubtitles : PluginBase, IOpenSubtitles, ISearchLocalSubtitles
 
         return detector;
     }, true);
-
-    private static readonly HashSet<string> ExtSet = new(ExtensionsSubtitles, StringComparer.OrdinalIgnoreCase);
 
     public OpenSubtitlesResults Open(string url)
     {
@@ -72,165 +70,41 @@ public class OpenSubtitles : PluginBase, IOpenSubtitles, ISearchLocalSubtitles
 
     public OpenSubtitlesResults Open(Stream iostream) => null;
 
+    public IReadOnlyList<LocalSubtitleSearchIssue> LastSearchIssues { get; private set; } = [];
+
     public void SearchLocalSubtitles()
     {
-        try
+        var item = Selected;
+        long session = Handler.OpenItemCounter;
+        LastSearchIssues = [];
+        if (item == null)
+            return;
+
+        var result = LocalSubtitleSearch.Scan(Playlist.Url, Config.Subtitles.SearchLocalPaths,
+            Config.Subtitles.PreferredPrimaryLanguage, Config.Subtitles.PreferredSecondaryLanguage);
+        LastSearchIssues = result.Issues;
+        foreach (LocalSubtitleCandidate candidate in result.Candidates)
         {
-            string mediaDir = Path.GetDirectoryName(Playlist.Url);
-            string mediaName = Path.GetFileNameWithoutExtension(Playlist.Url);
-
-            OrderedDictionary<string, Language> result = new(StringComparer.OrdinalIgnoreCase);
-
-            CollectFromDirectory(mediaDir, mediaName, result);
-
-            // also search in subdirectories
-            string paths = Config.Subtitles.SearchLocalPaths;
-            if (!string.IsNullOrWhiteSpace(paths))
-            {
-                foreach (Range seg in paths.AsSpan().Split(';'))
-                {
-                    var path = paths.AsSpan(seg).Trim();
-                    if (path.IsEmpty) continue;
-
-                    string searchDir = !Path.IsPathRooted(path)
-                        ? Path.Join(mediaDir, path)
-                        : path.ToString();
-
-                    if (Directory.Exists(searchDir))
-                    {
-                        CollectFromDirectory(searchDir, mediaName, result);
-                    }
-                }
-            }
-
-            if (result.Count == 0)
-            {
+            // 搜索中切换视频后，不把旧目录的结果加到新会话。
+            if (session != Handler.OpenItemCounter || !ReferenceEquals(item, Selected))
                 return;
-            }
-
-            Selected.FillMediaParts();
-
-            foreach (var (path, lang) in result)
-            {
-                if (Selected.ExternalSubtitlesStreamsAll.Any(s => s.Url == path))
-                {
-                    continue;
-                }
-
-                FileInfo fi = new(path);
-                string title = fi.Name;
-
-                ExternalSubtitlesStream sub = new()
-                {
-                    Url = path,
-                    Title = title,
-                    Downloaded = true,
-                    IsBitmap = IsSubtitleBitmap(path),
-                    Language = lang
-                };
-
-                if (Config.Subtitles.LanguageAutoDetect && !sub.IsBitmap && lang == Language.Unknown)
-                {
-                    sub.Language = DetectLanguage(path);
-                    sub.LanguageDetected = true;
-                }
-
-                Log.Debug($"Adding [{sub.Language.TopEnglishName}] {path}");
-
-                AddExternalStream(sub);
-            }
-        }
-        catch (Exception e)
-        {
-            Log.Error($"SearchLocalSubtitles failed ({e.Message})");
-        }
-    }
-
-    private static void CollectFromDirectory(string searchDir, string filename, IDictionary<string, Language> result)
-    {
-        HashSet<int> added = null;
-
-        // Get files starting with the same filename
-        List<string> fileList;
-        try
-        {
-            fileList = Directory.GetFiles(searchDir, $"{filename}.*", new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive })
-                .ToList();
-        }
-        catch
-        {
-            return;
-        }
-
-        if (fileList.Count == 0)
-        {
-            return;
-        }
-
-        var files = fileList.Select(f => new
-        {
-            FullPath = f,
-            FileName = Path.GetFileName(f)
-        }).ToList();
-
-        // full match with top priority (video.srt, video.ass)
-        foreach (string ext in ExtSet)
-        {
-            string expect = $"{filename}.{ext}";
-            int match = files.FindIndex(x => string.Equals(x.FileName, expect, StringComparison.OrdinalIgnoreCase));
-            if (match != -1)
-            {
-                result.TryAdd(files[match].FullPath, Language.Unknown);
-                added ??= new HashSet<int>();
-                added.Add(match);
-            }
-        }
-
-        // head match (video.*.srt, video.*.ass)
-        var extSetLookup = ExtSet.GetAlternateLookup<ReadOnlySpan<char>>();
-        foreach (var (i, x) in files.Index())
-        {
-            // skip full match
-            if (added != null && added.Contains(i))
-            {
+            if (item.ExternalSubtitlesStreamsAll.Any(sub => string.Equals(sub.Url, candidate.Path, StringComparison.OrdinalIgnoreCase)))
                 continue;
-            }
 
-            var span = x.FileName.AsSpan();
-            var fileExt = Path.GetExtension(span).TrimStart('.');
-
-            // Check if the file is a subtitle file by its extension
-            if (extSetLookup.Contains(fileExt))
+            ExternalSubtitlesStream sub = new()
             {
-                var name = Path.GetFileNameWithoutExtension(span);
-
-                if (!name.StartsWith(filename + '.', StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                Language lang = Language.Unknown;
-
-                var extraPart = name.Slice(filename.Length + 1); // Skip file name and dot
-                if (extraPart.Length > 0)
-                {
-                    foreach (var codeSeg in extraPart.Split('.'))
-                    {
-                        var code = extraPart[codeSeg];
-                        if (code.Length > 0)
-                        {
-                            Language parsed = Language.Get(code.ToString());
-                            if (!string.IsNullOrEmpty(parsed.IdSubLanguage) && parsed.IdSubLanguage != "und")
-                            {
-                                lang = parsed;
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                result.TryAdd(x.FullPath, lang);
+                Url = candidate.Path,
+                Title = Path.GetFileName(candidate.Path),
+                Downloaded = true,
+                IsBitmap = IsSubtitleBitmap(candidate.Path),
+                Language = candidate.Language
+            };
+            if (Config.Subtitles.LanguageAutoDetect && !sub.IsBitmap && sub.Language == Language.Unknown)
+            {
+                sub.Language = DetectLanguage(candidate.Path);
+                sub.LanguageDetected = true;
             }
+            AddExternalStream(sub, candidate, item);
         }
     }
 

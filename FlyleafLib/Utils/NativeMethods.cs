@@ -7,6 +7,9 @@ public static partial class Utils
 {
     public static class NativeMethods
     {
+        [DllImport("user32.dll")]
+        public static extern uint GetDoubleClickTime();
+
         public static WindowStyles SetWindowLong(nint hWnd, WindowStyles style)
             => (WindowStyles)SetWindowLong(hWnd, (int)WindowLongFlags.GWL_STYLE, (nint)style);
 

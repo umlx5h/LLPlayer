@@ -52,6 +52,7 @@ public partial class App : PrismApplication
         containerRegistry.RegisterDialog<SelectLanguageDialog>();
         containerRegistry.RegisterDialog<SubtitlesDownloaderDialog>();
         containerRegistry.RegisterDialog<SubtitlesExportDialog>();
+        containerRegistry.RegisterDialog<SubtitleArticleDialog>();
         containerRegistry.RegisterDialog<CheatSheetDialog>();
         containerRegistry.RegisterDialog<WhisperModelDownloadDialog>();
         containerRegistry.RegisterDialog<WhisperEngineDownloadDialog>();

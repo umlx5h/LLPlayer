@@ -469,6 +469,12 @@ public class AppActions
         }, false);
     });
 
+    public DelegateCommand CmdOpenWindowSubtitleArticle => field ??= new(() =>
+    {
+        _player.Activity.ForceFullActive();
+        _dialogService.ShowSingleton(nameof(SubtitleArticleDialog), true);
+    });
+
     public DelegateCommand CmdOpenWindowCheatSheet => field ??= new(() =>
     {
         _player.Activity.ForceFullActive();

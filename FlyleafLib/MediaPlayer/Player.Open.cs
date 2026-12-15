@@ -247,6 +247,7 @@ unsafe partial class Player
     }
     private OpenCompletedArgs OpenSubtitles(string url)
     {
+        decoder.NotifyManualSubtitleSelection();
         OpenCompletedArgs args = new(url, null, null, true);
 
         try
@@ -481,6 +482,8 @@ unsafe partial class Player
     /// <returns></returns>
     public ExternalStreamOpenedArgs Open(ExternalStream extStream, bool resync = true, bool defaultAudio = true, int streamIndex = -1)
     {
+        if (extStream is ExternalSubtitlesStream)
+            decoder.NotifyManualSubtitleSelection();
         /* TODO
          *
          * Decoder.Stop() should not be called on video input switch as it will close the other inputs as well (audio/subs)
@@ -613,6 +616,8 @@ unsafe partial class Player
     /// <returns></returns>
     public StreamOpenedArgs Open(StreamBase stream, bool resync = true, bool defaultAudio = true)
     {
+        if (stream is SubtitlesStream)
+            decoder.NotifyManualSubtitleSelection();
         // TBR: There is no logic of Initiliaze (at least as a switch?*) or close of the current stream
 
         StreamOpenedArgs args = new();

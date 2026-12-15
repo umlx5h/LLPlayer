@@ -172,6 +172,12 @@
 
             <!-- Subtitles Downloader -->
             <Button Style="{StaticResource IconButton}"
+                    Command="{Binding CmdSearchLocalSubtitles}"
+                    ToolTip="Search local subtitle files"
+                    Content="{materialDesign:PackIcon Kind=FolderSearchOutline}" />
+
+            <!-- Subtitles Downloader -->
+            <Button Style="{StaticResource IconButton}"
                     Command="{Binding CmdShowDownloadSubsDialog}"
                     ToolTip="Download subtitles"
                     Content="{materialDesign:PackIcon Kind=Download}" />
@@ -179,8 +185,13 @@
             <!-- Subtitles Exporter -->
             <Button Style="{StaticResource IconButton}"
                     Command="{Binding CmdShowExportSubsDialog}"
-                    ToolTip="Export subtitles as srt"
+                    ToolTip="Export subtitles as SRT"
                     Content="{materialDesign:PackIcon Kind=FileExportOutline}" />
+
+            <Button Style="{StaticResource IconButton}"
+                    Command="{Binding FL.Action.CmdOpenWindowSubtitleArticle}"
+                    ToolTip="Create article from subtitles"
+                    Content="{materialDesign:PackIcon Kind=TextBoxMultipleOutline}" />
 
             <!-- Sidebar Left Toggle -->
             <Button Style="{StaticResource IconButton}"
@@ -302,6 +313,7 @@
                                 IsTranslated="{Binding UseTranslated}"
                                 SubIndex="{Binding DataContext.SubIndex, ElementName=SubtitleListBox}"
                                 WordClicked="SelectableTextBox_OnWordClicked"
+                                NonWordClicked="SelectableTextBox_OnNonWordClicked"
                                 materialDesign:TextFieldAssist.TextFieldCornerRadius="10"
                                 materialDesign:TextFieldAssist.DecorationVisibility="Hidden">
 

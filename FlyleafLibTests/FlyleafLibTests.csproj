@@ -4,6 +4,7 @@
     <TargetFramework>net10.0-windows10.0.18362.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
     <OutputType>Exe</OutputType>
     <RootNamespace>FlyleafLib</RootNamespace>
   </PropertyGroup>
@@ -14,6 +15,8 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <!-- WPF SDK 的隐式引用不包含文件 API，保留现有文件测试所需命名空间。 -->
+    <Using Include="System.IO" />
   </ItemGroup>
 
   <ItemGroup>
@@ -28,6 +31,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\FlyleafLib\FlyleafLib.csproj" />
+    <ProjectReference Include="..\Plugins\YoutubeDL\YoutubeDL.csproj" />
   </ItemGroup>
 
 </Project>
