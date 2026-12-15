@@ -174,6 +174,11 @@ public interface ISearchLocalSubtitles : IPlugin
     void SearchLocalSubtitles();
 }
 
+public interface ILocalSubtitleSearchDiagnostics
+{
+    IReadOnlyList<LocalSubtitleSearchIssue> LastSearchIssues { get; }
+}
+
 public interface ISearchOnlineSubtitles : IPlugin
 {
     void SearchOnlineSubtitles();

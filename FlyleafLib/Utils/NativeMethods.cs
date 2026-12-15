@@ -8,6 +8,9 @@ public static partial class Utils
     unsafe public static class NativeMethods
     {
         #region Common
+        [DllImport("user32.dll")]
+        public static extern uint GetDoubleClickTime();
+
         public static WindowStyles SetWindowLong(nint hWnd, WindowStyles style)
             => (WindowStyles)SetWindowLong(hWnd, (int)WindowLongFlags.GWL_STYLE, (nint)style);
 

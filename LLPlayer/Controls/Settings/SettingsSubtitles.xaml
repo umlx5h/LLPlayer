@@ -540,6 +540,14 @@
 
             <GroupBox Header="Subtitles Language Auto-Open (Priority to the above)">
                 <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0 0 0 8">
+                        <TextBlock Width="180" Text="Preferred Primary Language" VerticalAlignment="Center" />
+                        <ComboBox Width="180" ItemsSource="{Binding Languages}" DisplayMemberPath="Name" SelectedItem="{Binding PreferredPrimaryLanguage}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0 0 0 8">
+                        <TextBlock Width="180" Text="Preferred Secondary Language" VerticalAlignment="Center" />
+                        <ComboBox Width="180" ItemsSource="{Binding Languages}" DisplayMemberPath="Name" SelectedItem="{Binding PreferredSecondaryLanguage}" />
+                    </StackPanel>
                     <ListBox
                         ItemsSource="{Binding FL.PlayerConfig.Subtitles.Languages}"
                         DisplayMemberPath="DisplayName"

@@ -408,6 +408,7 @@ public class AppActions
             switch (e.PropertyName)
             {
                 case nameof(_config.IsDarkTitlebar):
+                case nameof(_config.UiLanguage):
                 case nameof(_player.Config.Subtitles.WhisperCppConfig.RuntimeLibraries):
                     requiredRestart = true;
                     break;
@@ -466,6 +467,12 @@ public class AppActions
                 Application.Current.MainWindow!.Activate();
             }
         }, false);
+    });
+
+    public DelegateCommand CmdOpenWindowSubtitleArticle => field ??= new(() =>
+    {
+        _player.Activity.ForceFullActive();
+        _dialogService.ShowSingleton(nameof(SubtitleArticleDialog), true);
     });
 
     public DelegateCommand CmdOpenWindowCheatSheet => field ??= new(() =>

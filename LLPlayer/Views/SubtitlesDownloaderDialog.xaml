@@ -23,14 +23,32 @@
     <Grid Margin="10">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
+        <Expander Grid.Row="0" Header="OpenSubtitles API" Margin="0 0 0 10"
+                  IsExpanded="{Binding IsApiKeySetupExpanded, Mode=TwoWay}">
+            <StackPanel Margin="8" IsEnabled="{Binding CanConfigure}">
+                <TextBlock Text="Get an API key from your OpenSubtitles.com account, then save it here."
+                           TextWrapping="Wrap" Margin="0 0 0 8" />
+                <DockPanel LastChildFill="True">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button Content="Save API key" Click="SaveApiKey_OnClick" Margin="8 0 0 0" />
+                        <Button Content="Remove API key" Command="{Binding CmdRemoveApiKey}" Margin="8 0 0 0" />
+                        <Button Content="Get API key" Command="{Binding CmdGetApiKey}" Margin="8 0 0 0" />
+                    </StackPanel>
+                    <PasswordBox x:Name="ApiKeyInput" ToolTip="OpenSubtitles API key" />
+                </DockPanel>
+                <TextBlock Text="{Binding ApiKeyStatus}" Margin="0 8 0 0" TextWrapping="Wrap" />
+            </StackPanel>
+        </Expander>
+
         <!-- TODO: L: Add language filter -->
         <!-- Search Bar -->
         <Grid
-            Grid.Row="0"
+            Grid.Row="1"
             Margin="0,0,0,10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
@@ -60,7 +78,7 @@
                 Margin="6 0" />
         </Grid>
 
-        <Grid Grid.Row="1">
+        <Grid Grid.Row="2">
             <DataGrid
                 ItemsSource="{Binding Subs}"
                 SelectedItem="{Binding SelectedSub}"
@@ -73,7 +91,7 @@
                     <DataGridTextColumn Header="Language" Binding="{Binding LanguageName}" Width="100" SortDirection="Ascending" />
                     <DataGridTextColumn Header="FileName" Binding="{Binding SubFileName}" Width="*" />
                     <DataGridTextColumn Header="Format" Binding="{Binding SubFormat}" Width="Auto" />
-                    <DataGridTextColumn Header="Duration" Binding="{Binding SubLastTS}" Width="Auto" />
+                    <DataGridTextColumn Header="Title" Binding="{Binding MovieName}" Width="160" />
                     <DataGridTextColumn Header="Year" Binding="{Binding MovieYear}" Width="Auto" />
                     <DataGridTextColumn Header="DownloadsCnt" Binding="{Binding SubDownloadsCnt}" Width="Auto" />
                     <DataGridTextColumn Header="Rate" Binding="{Binding SubRating}" Width="Auto" />
@@ -89,31 +107,34 @@
                 Foreground="{DynamicResource MaterialDesign.Brush.Primary}" />
         </Grid>
 
-        <Grid Grid.Row="2">
-            <StackPanel Orientation="Horizontal">
-                <Button
-                    Command="{Binding CmdLoad}"
-                    Margin="0 0 8 0">
-                    <StackPanel Orientation="Horizontal">
-                        <ProgressBar
-                            Visibility="{Binding CmdLoad.IsExecuting, Converter={StaticResource BooleanToVisibilityConv}}"
-                            Style="{StaticResource Spinner}"
-                            Margin="0 0 5 0" />
-                        <TextBlock Text="Load" FontSize="18" />
-                    </StackPanel>
-                </Button>
+        <StackPanel Grid.Row="3">
+            <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" Margin="10 4" />
+            <Grid>
+                <StackPanel Orientation="Horizontal">
+                    <Button
+                        Command="{Binding CmdLoad}"
+                        Margin="0 0 8 0">
+                        <StackPanel Orientation="Horizontal">
+                            <ProgressBar
+                                Visibility="{Binding CmdLoad.IsExecuting, Converter={StaticResource BooleanToVisibilityConv}}"
+                                Style="{StaticResource Spinner}"
+                                Margin="0 0 5 0" />
+                            <TextBlock Text="Load" FontSize="18" />
+                        </StackPanel>
+                    </Button>
 
-                <!-- TODO: L: Support for multiple downloads -->
-                <Button
-                    Command="{Binding CmdDownload}">
-                    <StackPanel Orientation="Horizontal">
-                        <ProgressBar
-                            Visibility="{Binding CmdDownload.IsExecuting, Converter={StaticResource BooleanToVisibilityConv}}"
-                            Style="{StaticResource Spinner}" />
-                        <TextBlock Text="Download" FontSize="18" />
-                    </StackPanel>
-                </Button>
-            </StackPanel>
-        </Grid>
+                    <!-- TODO: L: Support for multiple downloads -->
+                    <Button
+                        Command="{Binding CmdDownload}">
+                        <StackPanel Orientation="Horizontal">
+                            <ProgressBar
+                                Visibility="{Binding CmdDownload.IsExecuting, Converter={StaticResource BooleanToVisibilityConv}}"
+                                Style="{StaticResource Spinner}" />
+                            <TextBlock Text="Download" FontSize="18" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </StackPanel>
     </Grid>
 </UserControl>

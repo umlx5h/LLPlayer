@@ -4,11 +4,28 @@ using FlyleafLib.MediaFramework.MediaDemuxer;
 using FlyleafLib.MediaFramework.MediaPlaylist;
 using FlyleafLib.MediaFramework.MediaStream;
 using FlyleafLib.MediaPlayer;
+using FlyleafLib.Plugins;
 
 namespace FlyleafLib.MediaFramework.MediaContext;
 
 public partial class DecoderContext
 {
+    private long _subtitleSelectionRevision;
+    public long SubtitleSelectionRevision => Interlocked.Read(ref _subtitleSelectionRevision);
+    public void NotifyManualSubtitleSelection() => Interlocked.Increment(ref _subtitleSelectionRevision);
+
+    public sealed class PreferredSubtitlesUnavailableEventArgs(long sessionId, long revision, PlaylistItem item,
+        Language primary, Language secondary) : EventArgs
+    {
+        public long SessionId { get; } = sessionId;
+        public long Revision { get; } = revision;
+        public PlaylistItem Item { get; } = item;
+        public Language Primary { get; } = primary;
+        public Language Secondary { get; } = secondary;
+    }
+
+    public event EventHandler<PreferredSubtitlesUnavailableEventArgs> PreferredSubtitlesUnavailable;
+
     #region Events
     public event EventHandler<OpenCompletedArgs>                        OpenCompleted;
     public event EventHandler<OpenSessionCompletedArgs>                 OpenSessionCompleted;
@@ -471,10 +488,7 @@ public partial class DecoderContext
 
             if (defaultSubtitles && Config.Subtitles.Enabled)
             {
-                if (Playlist.Selected.ExternalSubtitlesStreams[0] != null)
-                    Open(Playlist.Selected.ExternalSubtitlesStreams[0]);
-                else
-                    OpenSuggestedSubtitles();
+                OpenSuggestedSubtitles();
             }
 
             if (Config.Data.Enabled)
@@ -818,48 +832,17 @@ public partial class DecoderContext
     public void OpenSuggestedSubtitles()
     {
         long sessionId = OpenItemCounter;
+        long revision = SubtitleSelectionRevision;
 
         try
         {
-            // High Suggest (first lang priority + high rating + already converted/downloaded)
-            // 1. Check embedded steams for high suggest
-            if (Config.Subtitles.Languages.Count > 0)
-            {
-                foreach (var stream in VideoDemuxer.SubtitlesStreamsAll)
-                {
-                    if (stream.Language == Config.Subtitles.Languages[0])
-                    {
-                        Log.Debug("[Subtitles] Found high suggested embedded stream");
-                        Open(stream);
-                        return;
-                    }
-                }
-            }
+            // 先补齐本地候选，避免命中内嵌主字幕后漏掉外置副字幕。
+            SearchLocalSubtitles();
+            if (!CanAutomaticallySelectSubtitles(sessionId, revision))
+                return;
 
-            // 2. Check external streams for high suggest
-            if (Playlist.Selected.ExternalSubtitlesStreamsAll.Count > 0)
-            {
-                var extStream = SuggestBestExternalSubtitles();
-                if (extStream != null)
-                {
-                    Log.Debug("[Subtitles] Found high suggested external stream");
-                    Open(extStream);
-                    return;
-                }
-            }
-
-            // 3. Search offline if allowed
-            if (SearchLocalSubtitles())
-            {
-                // 3.1 Check external streams for high suggest (again for the new additions if any)
-                ExternalSubtitlesStream extStream = SuggestBestExternalSubtitles();
-                if (extStream != null)
-                {
-                    Log.Debug("[Subtitles] Found high suggested local external stream");
-                    Open(extStream);
-                    return;
-                }
-            }
+            if (OpenPreferredSubtitlePair() && GetMissingSubtitlePreferences() == (null, null))
+                return;
         }
         catch (Exception e)
         {
@@ -871,13 +854,7 @@ public partial class DecoderContext
         {
             try
             {
-                if (sessionId != OpenItemCounter)
-                {
-                    Log.Debug("OpenSuggestedSubtitles canceled");
-                    return;
-                }
-
-                if (sessionId != OpenItemCounter)
+                if (!CanAutomaticallySelectSubtitles(sessionId, revision))
                 {
                     Log.Debug("OpenSuggestedSubtitles canceled");
                     return;
@@ -886,25 +863,109 @@ public partial class DecoderContext
                 // 4. Search online if allowed (not async)
                 SearchOnlineSubtitles();
 
-                if (sessionId != OpenItemCounter)
+                if (!CanAutomaticallySelectSubtitles(sessionId, revision))
                 {
                     Log.Debug("OpenSuggestedSubtitles canceled");
                     return;
                 }
 
-                // 5. (Any) Check embedded/external streams for config languages (including 'undefined')
-                SuggestSubtitles(out var stream, out ExternalSubtitlesStream extStream);
-
-                if (stream != null)
-                    Open(stream);
-                else if (extStream != null)
-                    Open(extStream);
+                // 仅在未配置语言偏好时使用默认回退，明确偏好不匹配时留给用户选择。
+                OpenPreferredSubtitlePair(allowFallback: true);
+                NotifyMissingSubtitlePreferences(sessionId, revision);
             }
             catch (Exception e)
             {
                 Log.Debug($"OpenSuggestedSubtitles canceled? [{e.Message}]");
             }
         });
+    }
+
+    private bool CanAutomaticallySelectSubtitles(long sessionId, long revision) =>
+        sessionId == OpenItemCounter && revision == SubtitleSelectionRevision;
+
+    private (Language Primary, Language Secondary) GetMissingSubtitlePreferences()
+    {
+        var (primary, secondary) = SuggestPreferredSubtitlePair(allowFallback: false);
+        Language preferredPrimary = Config.Subtitles.PreferredPrimaryLanguage;
+        Language preferredSecondary = Config.Subtitles.PreferredSecondaryLanguage;
+        return (preferredPrimary != null && primary == null ? preferredPrimary : null,
+            Config.Subtitles.Max > 1 && preferredSecondary != null &&
+            preferredSecondary != preferredPrimary && secondary == null ? preferredSecondary : null);
+    }
+
+    private void NotifyMissingSubtitlePreferences(long sessionId, long revision)
+    {
+        if (!CanAutomaticallySelectSubtitles(sessionId, revision))
+            return;
+        var (primary, secondary) = GetMissingSubtitlePreferences();
+        if (primary != null || secondary != null)
+            PreferredSubtitlesUnavailable?.Invoke(this,
+                new(sessionId, revision, Playlist.Selected, primary, secondary));
+    }
+
+    private (ISubtitlesStream Primary, ISubtitlesStream Secondary) SuggestPreferredSubtitlePair(bool allowFallback)
+    {
+        if (Playlist.Selected == null)
+            return (null, null);
+
+        Language primaryLanguage = Config.Subtitles.PreferredPrimaryLanguage;
+        Language secondaryLanguage = Config.Subtitles.PreferredSecondaryLanguage;
+
+        IEnumerable<SubtitlesStream> embedded = VideoDemuxer.SubtitlesStreamsAll;
+        IEnumerable<ExternalSubtitlesStream> external = Playlist.Selected.ExternalSubtitlesStreamsAll
+            .Where(stream => Config.Subtitles.OpenAutomaticSubs || !stream.Automatic)
+            // 相似文件作为候选展示，只有高置信度本地匹配才参与自动加载。
+            .Where(stream => stream.GetTag(nameof(OpenSubtitles)) is not LocalSubtitleCandidate candidate || candidate.Similarity >= .9);
+
+        SubtitlesStream primary = primaryLanguage == null ? null : embedded.FirstOrDefault(stream => stream.Language == primaryLanguage);
+        ExternalSubtitlesStream externalPrimary = primary == null
+            ? external.FirstOrDefault(stream => stream.Language == primaryLanguage)
+            : null;
+
+        if (primaryLanguage == null && primary == null && externalPrimary == null && allowFallback)
+            SuggestSubtitles(out primary, out externalPrimary);
+
+        // 同一语言不重复加载到主、副轨。
+        Language selectedPrimaryLanguage = primary?.Language ?? externalPrimary?.Language;
+        Language secondaryChoice = secondaryLanguage == selectedPrimaryLanguage || secondaryLanguage == primaryLanguage || Config.Subtitles.Max < 2
+            ? null
+            : secondaryLanguage;
+        SubtitlesStream secondary = secondaryChoice == null ? null : embedded.FirstOrDefault(stream => stream.Language == secondaryChoice);
+        ExternalSubtitlesStream externalSecondary = secondaryChoice == null || secondary != null
+            ? null
+            : external.FirstOrDefault(stream => stream.Language == secondaryChoice);
+
+        return ((ISubtitlesStream)primary ?? externalPrimary, (ISubtitlesStream)secondary ?? externalSecondary);
+    }
+
+    private bool OpenPreferredSubtitlePair(bool allowFallback = false)
+    {
+        var (primary, secondary) = SuggestPreferredSubtitlePair(allowFallback);
+        if (primary == null)
+            return false;
+
+        try
+        {
+            SubtitlesSelectedHelper.CurIndex = 0;
+            bool opened = primary is SubtitlesStream stream
+                ? Open(stream).Success
+                : Open((ExternalSubtitlesStream)primary).Success;
+            if (!opened)
+                return false;
+
+            SubtitlesSelectedHelper.CurIndex = 1;
+            if (secondary is SubtitlesStream secondaryStream)
+                Open(secondaryStream);
+            else if (secondary is ExternalSubtitlesStream externalSecondary)
+                Open(externalSecondary);
+
+            return true;
+        }
+        finally
+        {
+            // 打开失败时也恢复主轨，避免后续键盘操作落到副轨。
+            SubtitlesSelectedHelper.CurIndex = 0;
+        }
     }
     public string OpenSuggestedData()
     {
@@ -944,6 +1005,16 @@ public partial class DecoderContext
 
                 if (demuxerInput.Referrer != null)
                     formatOpt["referer"] = demuxerInput.Referrer;
+
+                if (demuxerInput.Cookies != null)
+                    formatOpt["cookies"] = demuxerInput.Cookies;
+                if (demuxerInput.CookiesRequireHttps)
+                {
+                    // FFmpeg 8 的 Cookie 处理不校验 Secure，禁止带凭据的请求降级到 HTTP。
+                    const string secureProtocols = "https,tls,tcp,crypto,data";
+                    formatOpt["protocol_whitelist"] = formatOpt.TryGetValue("protocol_whitelist", out var allowed)
+                        ? string.Join(",", allowed.Split(',').Intersect(secureProtocols.Split(','))) : secureProtocols;
+                }
 
                 // this can cause issues
                 //else if (!formatOpt.ContainsKey("referer") && Playlist.Url != null)

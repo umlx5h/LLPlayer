@@ -18,6 +18,17 @@ public class FlyleafOverlayVM : Bindable
     public FlyleafOverlayVM(FlyleafManager fl)
     {
         FL = fl;
+        FL.Player.decoder.PreferredSubtitlesUnavailable += (_, notice) => Utils.UI(() =>
+        {
+            // 延迟反馈不能覆盖用户切换视频或手动选轨后的状态。
+            if (notice.SessionId != FL.Player.decoder.OpenItemCounter ||
+                notice.Revision != FL.Player.decoder.SubtitleSelectionRevision ||
+                !ReferenceEquals(notice.Item, FL.Player.Playlist.Selected))
+                return;
+            FL.Player.OSDMessage = PlaybackFeedback.DescribePreferenceMismatch(
+                notice.Primary?.TopEnglishName, notice.Secondary?.TopEnglishName);
+            FL.Player.Activity.RefreshFullActive();
+        });
     }
 
     public DelegateCommand CmdOnLoaded => field ??= new(() =>
@@ -68,7 +79,7 @@ public class FlyleafOverlayVM : Bindable
             // Middle click: seek to current subtitle
             case MouseButton.Middle:
                 bool ctrlDown = Keyboard.IsKeyDown(Key.LeftCtrl) || Keyboard.IsKeyDown(Key.RightCtrl);
-                if (ctrlDown)
+                if (ctrlDown && FL.Config.MouseCtrlMiddleClickToResetZoom)
                 {
                     // CTRL + Middle click: Reset zoom
                     FL.Player.ResetZoom();
@@ -76,11 +87,12 @@ public class FlyleafOverlayVM : Bindable
                     return;
                 }
 
-                if (FL.Player.Subtitles[0].Enabled)
+                if (!ctrlDown && FL.Config.MouseMiddleClickToSeekSubtitle && FL.Player.Subtitles[0].Enabled)
                 {
                     FL.Player.Subtitles.CurSeek();
                 }
-                e.Handled = true;
+                e.Handled = (ctrlDown && FL.Config.MouseCtrlMiddleClickToResetZoom) ||
+                    (!ctrlDown && FL.Config.MouseMiddleClickToSeekSubtitle);
                 break;
 
             // X1 click: subtitles prev seek with fallback
@@ -101,12 +113,11 @@ public class FlyleafOverlayVM : Bindable
     {
         if (FL.Config.MouseDoubleClickToFullScreen && e.ChangedButton == MouseButton.Left)
         {
+            _singleClickTimer?.Stop();
+            _pendingSingleClicks = 0;
+            // 单击已延迟并取消，双击只负责切换全屏。
             FL.Player.ToggleFullScreen();
-
-            // Double and single clicks are not currently distinguished, so need to be re-fired
-            // Timers need to be added to distinguish between the two,
-            // but this is controversial because it delays a single click action
-            SingleClickAction();
+            _suppressNextMouseUp = true;
 
             e.Handled = true;
         }
@@ -116,6 +127,9 @@ public class FlyleafOverlayVM : Bindable
     private Point _downPoint;
     private Point _downCursorPoint;
     private long _downTick;
+    private System.Windows.Threading.DispatcherTimer? _singleClickTimer;
+    private int _pendingSingleClicks;
+    private bool _suppressNextMouseUp;
 
     private void SurfaceOnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -206,6 +220,12 @@ public class FlyleafOverlayVM : Bindable
 
     private void MouseLeftButtonUpAction(Point downPoint, long downTick)
     {
+        if (_suppressNextMouseUp)
+        {
+            _suppressNextMouseUp = false;
+            return;
+        }
+
         Point upPoint = FL.FlyleafHost!.Surface.PointToScreen(default);
 
         if (downPoint == upPoint // if not moved at all
@@ -214,8 +234,33 @@ public class FlyleafOverlayVM : Bindable
             &&                   // if click within 200ms and not so much moved
             Math.Abs(upPoint.X - downPoint.X) < 60 && Math.Abs(upPoint.Y - downPoint.Y) < 60)
         {
-            SingleClickAction();
+            QueueSingleClickAction();
         }
+    }
+
+    private void QueueSingleClickAction()
+    {
+        _singleClickTimer ??= CreateSingleClickTimer();
+        _pendingSingleClicks++;
+        if (!_singleClickTimer.IsEnabled)
+            _singleClickTimer.Start();
+    }
+
+    private System.Windows.Threading.DispatcherTimer CreateSingleClickTimer()
+    {
+        System.Windows.Threading.DispatcherTimer timer = new()
+        {
+            Interval = TimeSpan.FromMilliseconds(GetDoubleClickTime())
+        };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            int clickCount = _pendingSingleClicks;
+            _pendingSingleClicks = 0;
+            for (int i = 0; i < clickCount; i++)
+                SingleClickAction();
+        };
+        return timer;
     }
 
     private void SingleClickAction()

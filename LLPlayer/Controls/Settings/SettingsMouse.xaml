@@ -23,7 +23,8 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock
                             Width="180"
-                            Text="Single Click to Play/Pause" />
+                            Text="Single Click to Play/Pause"
+                            ToolTip="Click the video once to toggle playback after the system double-click interval." />
                         <ToggleButton
                             IsChecked="{Binding FL.Config.MouseSingleClickToPlay}" />
                     </StackPanel>
@@ -31,7 +32,8 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock
                             Width="180"
-                            Text="Double Click to FullScreen" />
+                            Text="Double Click to FullScreen"
+                            ToolTip="Double click the video to toggle full screen." />
                         <ToggleButton
                             IsChecked="{Binding FL.Config.MouseDoubleClickToFullScreen}" />
                     </StackPanel>
@@ -39,9 +41,20 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock
                             Width="180"
-                            Text="Wheel to Volume Up/Down" />
+                            Text="Wheel to Volume Up/Down"
+                            ToolTip="Scroll over the video without Ctrl or Shift to adjust volume." />
                         <ToggleButton
                             IsChecked="{Binding FL.Config.MouseWheelToVolumeUpDown}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Width="180" Text="Middle Click to Seek Subtitle"
+                                   ToolTip="Middle click seeks to the current primary subtitle." />
+                        <ToggleButton IsChecked="{Binding FL.Config.MouseMiddleClickToSeekSubtitle}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Width="180" Text="Ctrl + Middle Click to Reset Zoom"
+                                   ToolTip="Hold Ctrl and middle click to reset video zoom." />
+                        <ToggleButton IsChecked="{Binding FL.Config.MouseCtrlMiddleClickToResetZoom}" />
                     </StackPanel>
                 </StackPanel>
             </GroupBox>

@@ -1,0 +1,60 @@
+<UserControl x:Class="LLPlayer.Views.SubtitleArticleDialog"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:vm="clr-namespace:LLPlayer.ViewModels"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance vm:SubtitleArticleDialogVM}"
+             d:DesignHeight="620" d:DesignWidth="900">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0">
+            <StackPanel Orientation="Horizontal" Margin="0 0 0 8">
+                <TextBlock Text="Subtitle source" VerticalAlignment="Center" Margin="0 0 8 0" />
+                <ComboBox Width="190" ItemsSource="{Binding SubtitleSources}"
+                          DisplayMemberPath="Name" SelectedItem="{Binding SelectedSource}" />
+                <Button Margin="12 0 0 0" Padding="14 5" Content="Build article" Command="{Binding CmdBuildArticle}" />
+                <Button Margin="8 0 0 0" Padding="14 5" Content="Export article" Command="{Binding CmdExportArticle}" />
+            </StackPanel>
+            <TextBlock Text="{Binding MediaTitle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{Binding StatusText}" Margin="0 6 0 8" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <Border Grid.Row="1" Padding="8" Margin="0 0 0 8" Background="#22FF9800"
+                Visibility="{Binding IsPartial, Converter={StaticResource BooleanToVisibilityConv}}">
+            <TextBlock Text="ASR or OCR is still running. This article contains captions available so far; build it again after processing completes."
+                       TextWrapping="Wrap" />
+        </Border>
+
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding Paragraphs}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border BorderBrush="#55000000" BorderThickness="0 0 0 1" Padding="4 8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="0" Margin="0 0 10 0" Padding="8 4"
+                                        Content="{Binding StartTimeLabel}"
+                                        ToolTip="Jump to this point in the video"
+                                        Command="{Binding DataContext.CmdJumpToParagraph, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}" />
+                                <TextBox Grid.Column="1" Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
+                                         AcceptsReturn="True" TextWrapping="Wrap" MinHeight="42"
+                                         VerticalScrollBarVisibility="Auto" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

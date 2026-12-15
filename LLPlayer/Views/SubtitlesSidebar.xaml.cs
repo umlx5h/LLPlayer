@@ -1,6 +1,7 @@
 ﻿using System.Windows;
 using System.Windows.Controls;
 using LLPlayer.Controls;
+using LLPlayer.Services;
 using LLPlayer.ViewModels;
 
 namespace LLPlayer.Views;
@@ -17,6 +18,7 @@ public partial class SubtitlesSidebar : UserControl
         Loaded += (sender, args) =>
         {
             VM.RequestScrollToTop += OnRequestScrollToTop;
+            UiLocalization.ApplyTo(this);
         };
 
         Unloaded += (sender, args) =>
@@ -59,5 +61,12 @@ public partial class SubtitlesSidebar : UserControl
     private void SelectableTextBox_OnWordClicked(object? sender, WordClickedEventArgs e)
     {
         _ = WordPopupControl.OnWordClicked(e);
+    }
+
+    private void SelectableTextBox_OnNonWordClicked(object? sender, EventArgs e)
+    {
+        // 空白区域复用字幕原有的时间跳转命令。
+        if (sender is SelectableTextBox { DataContext: FlyleafLib.MediaPlayer.SubtitleData sub })
+            VM.CmdSubPlay.Execute(sub.Index);
     }
 }

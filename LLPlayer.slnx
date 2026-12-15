@@ -5,5 +5,6 @@
   <Project Path="FlyleafLib/FlyleafLib.csproj" />
   <Project Path="FlyleafLibTests/FlyleafLibTests.csproj" />
   <Project Path="LLPlayer/LLPlayer.csproj" />
+  <Project Path="LLPlayerTests/LLPlayerTests.csproj" />
   <Project Path="WpfColorFontDialog/WpfColorFontDialog.csproj" />
 </Solution>

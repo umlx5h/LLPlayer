@@ -1,5 +1,6 @@
 ﻿using System.Windows;
 using FlyleafLib.MediaPlayer;
+using FlyleafLib.MediaPlayer.Translation.Services;
 using LLPlayer.Views;
 
 namespace LLPlayer.Services;
@@ -27,6 +28,11 @@ public static class ErrorDialogHelper
 
     public static void ShowUnknownErrorPopup(string message, string errorType, Exception? ex = null)
     {
+        if (ex is TranslationServiceException)
+        {
+            ShowKnownErrorPopup(UiLocalization.TranslateText(message), errorType);
+            return;
+        }
         var dialogService = ((App)Application.Current).Container.Resolve<DialogService>();
 
         DialogParameters p = new()

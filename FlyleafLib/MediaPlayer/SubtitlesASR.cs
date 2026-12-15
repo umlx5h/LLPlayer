@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using CliWrap;
 using CliWrap.Builders;
 using CliWrap.EventStream;
+using FlyleafLib;
 using FlyleafLib.MediaFramework.MediaDecoder;
 using FlyleafLib.MediaFramework.MediaDemuxer;
 using FlyleafLib.MediaFramework.MediaStream;
@@ -24,8 +25,6 @@ namespace FlyleafLib.MediaPlayer;
 
 #nullable enable
 
-// TODO: L: Pause and resume ASR
-
 /// <summary>
 /// Running ASR from a media file
 /// </summary>
@@ -34,14 +33,17 @@ namespace FlyleafLib.MediaPlayer;
 /// Note that multiple threads cannot seek to multiple locations for a single AVFormatContext,
 /// so it is necessary to open it with another avformat_open_input for the same video.
 /// </remarks>
-public class SubtitlesASR
+public class SubtitlesASR : NotifyPropertyChanged
 {
     private readonly SubtitlesManager _subtitlesManager;
     private readonly Config _config;
     private readonly Lock _locker = new();
     private readonly Lock _lockerSubs = new();
+    private readonly object _ctsGate = new();
     private CancellationTokenSource? _cts = null;
+    private ASRRunControl? _runControl;
     public HashSet<int> SubIndexSet { get; } = new();
+    public ASRRunControl? RunControl => _runControl is { IsActive: true } control ? control : null;
 
     private readonly LogHandler Log;
 
@@ -118,6 +120,10 @@ public class SubtitlesASR
     /// <param name="curTime">Current playback timestamp, from which whisper is run</param>
     /// <returns>true: process completed, false: run in progress</returns>
     public bool Execute(int subIndex, string url, int streamIndex, MediaType type, TimeSpan curTime)
+        => Execute(subIndex, url, streamIndex, type, curTime, null);
+
+    public bool Execute(int subIndex, string url, int streamIndex, MediaType type, TimeSpan curTime,
+        IReadOnlyDictionary<string, string>? formatOptions)
     {
         // When Dual ASR: Copy the other ASR result and return early
         if (SubIndexSet.Count > 0 && !SubIndexSet.Contains(subIndex))
@@ -193,60 +199,68 @@ public class SubtitlesASR
             SubIndexSet.Add(subIndex);
 
             _cts = new CancellationTokenSource();
+            CancellationTokenSource cts = _cts;
+            ASRRunControl runControl = new(cts.Token);
+            _runControl = runControl;
+            RaiseUI(nameof(RunControl));
+            try
+            {
             using AudioReader reader = new(_config, subIndex);
-            reader.Open(url, streamIndex, type, _cts.Token);
+            reader.Open(url, streamIndex, type, cts.Token, formatOptions);
 
-            if (_cts.Token.IsCancellationRequested)
+            if (cts.Token.IsCancellationRequested)
             {
                 return true;
             }
 
             reader.ReadAll(curTime, data =>
             {
-                if (_cts.Token.IsCancellationRequested)
+                if (cts.Token.IsCancellationRequested)
                 {
                     return;
                 }
 
-                lock (_lockerSubs)
+                runControl.ExecuteWhenRunning(() =>
                 {
-                    foreach (int i in SubIndexSet)
+                    lock (_lockerSubs)
                     {
-                        bool isInit = false;
-                        if (_subtitlesManager[i].LanguageSource == null)
+                        foreach (int i in SubIndexSet)
                         {
-                            isInit = true;
+                            bool isInit = false;
+                            if (_subtitlesManager[i].LanguageSource == null)
+                            {
+                                isInit = true;
 
-                            // Delete subtitles after the first subtitle to be added (leave the previous one)
-                            _subtitlesManager[i].DeleteAfter(data.StartTime);
+                                // 删除识别起点之后的旧字幕，保留此前内容。
+                                _subtitlesManager[i].DeleteAfter(data.StartTime);
 
-                            // Set language
-                            // Can currently only be set for the whole, not per subtitle
-                            _subtitlesManager[i].LanguageSource = Language.Get(data.Language);
-                        }
+                                // 当前语言信息按整段字幕维护。
+                                _subtitlesManager[i].LanguageSource = Language.Get(data.Language);
+                            }
 
-                        SubtitleData sub = new()
-                        {
-                            Text = data.Text,
-                            StartTime = data.StartTime,
-                            EndTime = data.EndTime,
+                            SubtitleData sub = new()
+                            {
+                                Text = data.Text,
+                                StartTime = data.StartTime,
+                                EndTime = data.EndTime,
 #if DEBUG
-                            ChunkNo = data.ChunkNo,
-                            StartTimeChunk = data.StartTimeChunk,
-                            EndTimeChunk = data.EndTimeChunk,
+                                ChunkNo = data.ChunkNo,
+                                StartTimeChunk = data.StartTimeChunk,
+                                EndTimeChunk = data.EndTimeChunk,
 #endif
-                        };
+                            };
 
-                        _subtitlesManager[i].Add(sub);
-                        if (isInit)
-                        {
-                            _subtitlesManager[i].SetCurrentTime(new TimeSpan(_config.Subtitles.player.CurTime));
+                            _subtitlesManager[i].Add(sub);
+                            if (isInit)
+                            {
+                                _subtitlesManager[i].SetCurrentTime(new TimeSpan(_config.Subtitles.player.CurTime));
+                            }
                         }
                     }
-                }
-            }, _cts.Token);
+                });
+            }, cts.Token, runControl);
 
-            if (!_cts.Token.IsCancellationRequested)
+            if (!cts.Token.IsCancellationRequested)
             {
                 // TODO: L: Notify, express completion in some way
                 Utils.PlayCompletionSound();
@@ -260,35 +274,53 @@ public class SubtitlesASR
                     _subtitlesManager[i].StartLoading().Dispose();
                 }
             }
+            }
+            finally
+            {
+                runControl.Complete();
+                runControl.Dispose();
+
+                if (ReferenceEquals(_runControl, runControl))
+                {
+                    _runControl = null;
+                    RaiseUI(nameof(RunControl));
+                }
+
+                lock (_ctsGate)
+                {
+                    if (ReferenceEquals(_cts, cts))
+                        _cts = null;
+
+                    cts.Dispose();
+                }
+            }
         }
 
         return true;
     }
 
+    public bool TogglePause() => _runControl?.TogglePause() ?? false;
+
     public void TryCancel(bool isWait)
     {
-        var cts = _cts;
+        CancellationTokenSource? cts;
+        lock (_ctsGate)
+        {
+            cts = _cts;
+            if (cts != null && !cts.IsCancellationRequested)
+                cts.Cancel();
+        }
+
         if (cts != null)
         {
-            if (!cts.IsCancellationRequested)
-            {
-                lock (_lockerSubs)
-                {
-                    foreach (var i in SubIndexSet)
-                    {
-                        _subtitlesManager[i].Clear();
-                    }
-                }
+            _runControl?.Stop();
 
-                cts.Cancel();
-                lock (_lockerSubs)
-                {
-                    SubIndexSet.Clear();
-                }
-            }
-            else
+            lock (_lockerSubs)
             {
-                Log.Info("Already cancel requested");
+                foreach (var i in SubIndexSet)
+                    _subtitlesManager[i].Clear();
+
+                SubIndexSet.Clear();
             }
 
             if (!isWait)
@@ -299,8 +331,24 @@ public class SubtitlesASR
             lock (_locker)
             {
                 // dispose after it is no longer used.
-                cts.Dispose();
-                _cts = null;
+                lock (_ctsGate)
+                {
+                    if (ReferenceEquals(_cts, cts))
+                    {
+                        cts.Dispose();
+                        _cts = null;
+                    }
+                }
+            }
+        }
+        else
+        {
+            lock (_lockerSubs)
+            {
+                foreach (int i in SubIndexSet)
+                    _subtitlesManager[i].Clear();
+
+                SubIndexSet.Clear();
             }
         }
     }
@@ -324,6 +372,149 @@ public class SubtitlesASR
 
         // cancel asynchronously as it takes time to cancel.
         TryCancel(false);
+    }
+}
+
+/// <summary>
+/// 管理一次识别任务的暂停、恢复与停止。
+/// </summary>
+public sealed class ASRRunControl : NotifyPropertyChanged, IDisposable
+{
+    private readonly object _gate = new();
+    private readonly CancellationTokenSource _cts;
+    private TaskCompletionSource _resumeSignal = CompletedSignal();
+    private bool _isPaused;
+    private bool _isActive = true;
+    private bool _isDisposed;
+
+    public ASRRunControl(CancellationToken cancellationToken = default)
+    {
+        _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Token = _cts.Token;
+    }
+
+    public CancellationToken Token { get; }
+    public bool IsPaused { get { lock (_gate) return _isPaused; } }
+    public bool IsActive { get { lock (_gate) return _isActive && !Token.IsCancellationRequested; } }
+
+    public bool Pause()
+    {
+        lock (_gate)
+        {
+            if (!_isActive || Token.IsCancellationRequested || _isPaused)
+                return false;
+
+            _isPaused = true;
+            _resumeSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        RaiseUI(nameof(IsPaused));
+        return true;
+    }
+
+    public bool Resume()
+    {
+        TaskCompletionSource signal;
+        lock (_gate)
+        {
+            if (!_isActive || Token.IsCancellationRequested || !_isPaused)
+                return false;
+
+            _isPaused = false;
+            signal = _resumeSignal;
+            _resumeSignal = CompletedSignal();
+        }
+
+        signal.TrySetResult();
+        RaiseUI(nameof(IsPaused));
+        return true;
+    }
+
+    public bool TogglePause() => IsPaused ? Resume() : Pause();
+
+    public async ValueTask WaitUntilResumedAsync(CancellationToken cancellationToken = default)
+    {
+        while (true)
+        {
+            Task waitTask;
+            lock (_gate)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!_isActive || !_isPaused)
+                    return;
+
+                waitTask = _resumeSignal.Task;
+            }
+
+            await waitTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public void ExecuteWhenRunning(Action action)
+    {
+        while (true)
+        {
+            Token.ThrowIfCancellationRequested();
+            WaitUntilResumedAsync(Token).AsTask().GetAwaiter().GetResult();
+
+            lock (_gate)
+            {
+                Token.ThrowIfCancellationRequested();
+                if (!_isPaused)
+                {
+                    action();
+                    return;
+                }
+            }
+        }
+    }
+
+    public void Complete()
+    {
+        TaskCompletionSource signal;
+        lock (_gate)
+        {
+            if (!_isActive)
+                return;
+
+            _isActive = false;
+            _isPaused = false;
+            signal = _resumeSignal;
+            _resumeSignal = CompletedSignal();
+        }
+
+        signal.TrySetResult();
+        RaiseUI(nameof(IsActive));
+        RaiseUI(nameof(IsPaused));
+    }
+
+    public void Stop()
+    {
+        Complete();
+        lock (_gate)
+        {
+            if (!_isDisposed && !Token.IsCancellationRequested)
+                _cts.Cancel();
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_isDisposed)
+                return;
+
+            _isDisposed = true;
+            _cts.Dispose();
+        }
+    }
+
+    private static TaskCompletionSource CompletedSignal()
+    {
+        TaskCompletionSource signal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        signal.SetResult();
+        return signal;
     }
 }
 
@@ -351,9 +542,29 @@ public class AudioReader : IDisposable
         Log = new LogHandler(("[#1]").PadRight(8, ' ') + " [AudioReader   ] ");
     }
 
-    public void Open(string url, int streamIndex, MediaType type, CancellationToken token)
+    internal static Config.DemuxerConfig CreateDemuxerConfig(Config config, MediaType type,
+        IReadOnlyDictionary<string, string>? formatOptions)
     {
-        _demuxer = new Demuxer(_config.Demuxer, type, _subIndex + 1, false);
+        // 使用独立副本继承播放请求参数，不能修改播放器共享的解复用配置。
+        var demuxerConfig = config.Demuxer.Clone();
+        demuxerConfig.config = config;
+        if (formatOptions != null)
+        {
+            var options = demuxerConfig.GetFormatOptPtr(type);
+            options.Clear();
+            foreach (var option in formatOptions)
+                options.Add(option.Key, option.Value);
+        }
+        return demuxerConfig;
+    }
+
+    public void Open(string url, int streamIndex, MediaType type, CancellationToken token)
+        => Open(url, streamIndex, type, token, null);
+
+    public void Open(string url, int streamIndex, MediaType type, CancellationToken token,
+        IReadOnlyDictionary<string, string>? formatOptions)
+    {
+        _demuxer = new Demuxer(CreateDemuxerConfig(_config, type, formatOptions), type, _subIndex + 1, false);
 
         token.Register(() =>
         {
@@ -398,7 +609,7 @@ public class AudioReader : IDisposable
     /// <param name="cancellationToken"></param>
     /// <returns></returns>
     /// <exception cref="OperationCanceledException"></exception>
-    public void ReadAll(TimeSpan curTime, Action<SubtitleASRData> addSub, CancellationToken cancellationToken)
+    public void ReadAll(TimeSpan curTime, Action<SubtitleASRData> addSub, CancellationToken cancellationToken, ASRRunControl? runControl = null)
     {
         if (_demuxer == null || _decoder == null || _stream == null)
             throw new InvalidOperationException("Open() is not called");
@@ -457,6 +668,9 @@ public class AudioReader : IDisposable
 
         async Task DoConsumer()
         {
+            if (runControl != null)
+                await runControl.WaitUntilResumedAsync(token);
+
             await using IASRService asrService = _config.Subtitles.ASREngine switch
             {
                 SubASREngineType.WhisperCpp => new WhisperCppASRService(_config),
@@ -466,6 +680,9 @@ public class AudioReader : IDisposable
 
             while (await channel.Reader.WaitToReadAsync(token))
             {
+                if (runControl != null)
+                    await runControl.WaitUntilResumedAsync(token);
+
                 // Use TryPeek() to reduce the channel capacity by one.
                 if (!channel.Reader.TryPeek(out AudioChunk chunk))
                     throw new InvalidOperationException("can not peek AudioChunk from channel");
@@ -484,6 +701,9 @@ public class AudioReader : IDisposable
 
                     await foreach (var data in asrService.Do(chunk.Stream, token))
                     {
+                        if (runControl != null)
+                            await runControl.WaitUntilResumedAsync(token);
+
                         TimeSpan start = chunk.Start.Add(data.start);
                         TimeSpan end = chunk.Start.Add(data.end);
                         if (end > chunk.End)
@@ -583,6 +803,9 @@ public class AudioReader : IDisposable
 
             while (!token.IsCancellationRequested)
             {
+                if (runControl != null)
+                    runControl.WaitUntilResumedAsync(token).AsTask().GetAwaiter().GetResult();
+
                 _demuxer.Interrupter.ReadRequest();
                 int ret = av_read_frame(_demuxer.fmtCtx, _packet);
 
@@ -644,6 +867,9 @@ public class AudioReader : IDisposable
 
                 while (ret >= 0)
                 {
+                    if (runControl != null)
+                        runControl.WaitUntilResumedAsync(token).AsTask().GetAwaiter().GetResult();
+
                     ret = avcodec_receive_frame(_decoder.CodecCtx, _frame);
                     if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF)
                     {

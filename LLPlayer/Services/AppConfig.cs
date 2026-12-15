@@ -33,6 +33,11 @@ public class AppConfig : Bindable
     public string Version { get; set; } = "";
 
     /// <summary>
+    /// 保存用户选择的界面语言，启动阶段会在创建窗口前读取。
+    /// </summary>
+    public UiLanguage UiLanguage { get; set => Set(ref field, value); } = UiLanguage.English;
+
+    /// <summary>
     /// State to skip the setter run when reading JSON
     /// </summary>
     [JsonIgnore]
@@ -47,6 +52,8 @@ public class AppConfig : Bindable
     }
 
     public AppConfigSubs Subs { get; set => Set(ref field, value); } = new();
+
+    public OpenSubtitlesSettings OpenSubtitles { get; set; } = new();
 
     public static AppConfig Load(string path)
     {
@@ -134,6 +141,8 @@ public class AppConfig : Bindable
     public bool MouseSingleClickToPlay { get; set => Set(ref field, value); } = true;
     public bool MouseDoubleClickToFullScreen { get; set => Set(ref field, value); }
     public bool MouseWheelToVolumeUpDown { get; set => Set(ref field, value); } = true;
+    public bool MouseMiddleClickToSeekSubtitle { get; set => Set(ref field, value); } = true;
+    public bool MouseCtrlMiddleClickToResetZoom { get; set => Set(ref field, value); } = true;
     #endregion
 
     // TODO: L: should be move to AppConfigSubs?

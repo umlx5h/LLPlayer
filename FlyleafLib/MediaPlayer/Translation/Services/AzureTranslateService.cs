@@ -69,7 +69,9 @@ public class AzureTranslateService : ITranslateService
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    public AzureTranslateService(AzureTranslateSettings settings)
+    public AzureTranslateService(AzureTranslateSettings settings) : this(settings, null) { }
+
+    internal AzureTranslateService(AzureTranslateSettings settings, HttpClient? client)
     {
         ServiceType = settings.ServiceType;
 
@@ -80,11 +82,9 @@ public class AzureTranslateService : ITranslateService
         }
 
         _settings = settings;
-        _httpClient = new HttpClient
-        {
-            BaseAddress = new Uri(settings.Endpoint),
-            Timeout = TimeSpan.FromMilliseconds(settings.TimeoutMs)
-        };
+        _httpClient = client ?? new HttpClient();
+        _httpClient.BaseAddress = new Uri(settings.Endpoint);
+        _httpClient.Timeout = TimeSpan.FromMilliseconds(settings.TimeoutMs);
         _httpClient.DefaultRequestHeaders.Add("User-Agent", UserAgent);
     }
 
@@ -218,7 +218,8 @@ public class AzureTranslateService : ITranslateService
             {
                 Data =
                 {
-                    ["status_code"] = statusCode.ToString(),
+                    ["status_code"] = (ex is HttpRequestException { StatusCode: { } failureStatus }
+                        ? (int)failureStatus : statusCode).ToString(),
                     ["response"] = jsonResultString
                 }
             };
@@ -247,12 +248,14 @@ public class AzureTranslateService : ITranslateService
 
         if (!response.IsSuccessStatusCode)
         {
-            throw new InvalidOperationException($"cannot get token with {response.StatusCode}: {content}");
+            // 保留认证失败的状态码，避免在异常中回显服务端正文。
+            throw new HttpRequestException($"Microsoft translation authentication failed (HTTP {(int)response.StatusCode}).",
+                null, response.StatusCode);
         }
 
         if (string.IsNullOrEmpty(content) || content.Count('.') != 2)
         {
-            throw new InvalidOperationException($"invalid token: {content}");
+            throw new InvalidOperationException("Microsoft translation authentication returned an invalid token.");
         }
 
         return content;

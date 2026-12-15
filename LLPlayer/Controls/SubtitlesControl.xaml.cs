@@ -39,10 +39,6 @@ public partial class SubtitlesControl : UserControl
 
     private void SelectableSubtitleText_OnWordClickedDown(object? sender, EventArgs e)
     {
-        // Assume drag and stop playback.
-        if (FL.Player.Status == Status.Playing)
-        {
-            FL.Player.Pause();
-        }
+        // 单词查询不暂停播放；短语和其他操作仍由弹窗按原逻辑处理。
     }
 }

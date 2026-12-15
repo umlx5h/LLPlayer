@@ -15,14 +15,20 @@ public class SubtitlesDownloaderDialogVM : Bindable, IDialogAware
 {
     public FlyleafManager FL { get; }
     private readonly OpenSubtitlesProvider _subProvider;
+    private readonly Action _saveConfiguration;
+    private CancellationTokenSource _requests = new();
 
     public SubtitlesDownloaderDialogVM(
         FlyleafManager fl,
         OpenSubtitlesProvider subProvider
-        )
+        ) : this(fl, subProvider, () => fl.Config.Save(App.AppConfigPath)) { }
+
+    internal SubtitlesDownloaderDialogVM(FlyleafManager fl, OpenSubtitlesProvider subProvider, Action saveConfiguration)
     {
         FL = fl;
         _subProvider = subProvider;
+        _saveConfiguration = saveConfiguration;
+        IsApiKeySetupExpanded = !fl.Config.OpenSubtitles.IsConfigured;
     }
 
     public ObservableCollection<SearchResponse> Subs { get; } = new();
@@ -51,40 +57,85 @@ public class SubtitlesDownloaderDialogVM : Bindable, IDialogAware
         }
     } = string.Empty;
 
-    public bool CanSearch => !string.IsNullOrWhiteSpace(Query);
-    public bool CanAction => SelectedSub != null;
+    public bool CanSearch => !string.IsNullOrWhiteSpace(Query) && !IsBusy;
+    public bool CanAction => SelectedSub != null && !IsBusy;
+    public bool CanConfigure => !IsBusy;
+    public bool IsApiKeySetupExpanded { get; set => Set(ref field, value); }
+    public string StatusMessage { get; private set => Set(ref field, value); } = "";
+    public string ApiKeyStatus => UiLocalization.TranslateText(FL.Config.OpenSubtitles.IsConfigured
+        ? "OpenSubtitles API key is configured."
+        : "Enter an OpenSubtitles API key to search and download subtitles.");
+    public bool IsBusy
+    {
+        get;
+        private set
+        {
+            if (!Set(ref field, value)) return;
+            OnPropertyChanged(nameof(CanSearch));
+            OnPropertyChanged(nameof(CanAction));
+            OnPropertyChanged(nameof(CanConfigure));
+        }
+    }
+
+    public DelegateCommand CmdGetApiKey => field ??= new(() => HyperlinkHelper.OpenUrlInBrowser(OpenSubtitlesProvider.ApiKeyUrl));
+    public DelegateCommand CmdRemoveApiKey => field ??= new DelegateCommand(() => SaveApiKey("", remove: true))
+        .ObservesCanExecute(() => CanConfigure);
+
+    public bool SaveApiKey(string key, bool remove = false)
+    {
+        if (IsBusy) return false;
+        var settings = FL.Config.OpenSubtitles;
+        string oldValue = settings.EncryptedApiKey;
+        try
+        {
+            if (remove) settings.EncryptedApiKey = "";
+            else settings.SetApiKey(key);
+            _saveConfiguration();
+            OnPropertyChanged(nameof(ApiKeyStatus));
+            StatusMessage = UiLocalization.TranslateText(remove ? "Saved API key removed." : "API key saved for this Windows user.");
+            return true;
+        }
+        catch (OpenSubtitlesException ex)
+        {
+            settings.EncryptedApiKey = oldValue;
+            StatusMessage = UiLocalization.TranslateText(ex.Message);
+        }
+        catch (Exception)
+        {
+            settings.EncryptedApiKey = oldValue;
+            StatusMessage = UiLocalization.TranslateText("Could not save the API key. Check write permissions and try again.");
+        }
+        return false;
+    }
 
     public AsyncDelegateCommand CmdSearch => field ??= new AsyncDelegateCommand(async () =>
     {
+        IsBusy = true;
         Subs.Clear();
-
-        IList<SearchResponse> result;
-
+        SelectedSub = null;
+        StatusMessage = "";
+        var token = _requests.Token;
         try
         {
-            result = await _subProvider.Search(Query);
+            var result = await _subProvider.Search(Query, token);
+            token.ThrowIfCancellationRequested();
+            var query = result
+                .OrderByDescending(r => FL.PlayerConfig.Subtitles.Languages.Any(l => l.Equals(Language.Get(r.ISO639))))
+                .ThenBy(r => r.LanguageName)
+                .ThenByDescending(r => r.SubDownloadsCnt)
+                .ThenBy(r => r.SubFileName);
+            foreach (var record in query) Subs.Add(record);
+            StatusMessage = string.Format(UiLocalization.TranslateText("Found {0} subtitle files."), Subs.Count);
+            if (_subProvider.SearchTruncated)
+                StatusMessage += " " + UiLocalization.TranslateText("Only the first 500 results are shown. Refine your search for more precise matches.");
         }
+        catch (OpenSubtitlesException ex) { ShowServiceError(ex); }
+        catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            ErrorDialogHelper.ShowUnknownErrorPopup($"Cannot search subtitles from opensubtitles.org: {ex.Message}", UnknownErrorType.Network, ex);
-            return;
+            ErrorDialogHelper.ShowUnknownErrorPopup($"Cannot search subtitles from opensubtitles.com: {ex.Message}", UnknownErrorType.Network, ex);
         }
-
-        var query = result
-            .OrderByDescending(r =>
-            {
-                // prefer user-configured languages
-                return FL.PlayerConfig.Subtitles.Languages.Any(l =>
-                    l.Equals(Language.Get(r.ISO639)));
-            })
-            .ThenBy(r => r.LanguageName)
-            .ThenByDescending(r => r.SubDownloadsCnt)
-            .ThenBy(r => r.SubFileName);
-
-        foreach (var record in query)
-        {
-            Subs.Add(record);
-        }
+        finally { IsBusy = false; }
     }).ObservesCanExecute(() => CanSearch);
 
     public AsyncDelegateCommand CmdLoad => field ??= new AsyncDelegateCommand(async () =>
@@ -95,37 +146,25 @@ public class SubtitlesDownloaderDialogVM : Bindable, IDialogAware
             return;
         }
 
-        byte[] subData;
-
+        string subPath;
+        IsBusy = true;
+        var token = _requests.Token;
         try
         {
-            (subData, _) = await _subProvider.Download(sub);
+            var (subData, _) = await _subProvider.Download(sub, token);
+            token.ThrowIfCancellationRequested();
+            subPath = await DownloadedSubtitleFile.SaveAsync(
+                Path.Combine(Path.GetTempPath(), App.Name, "Subs"), sub.SubFileName, subData);
+            ShowDownloadStatus();
         }
+        catch (OpenSubtitlesException ex) { ShowServiceError(ex); return; }
+        catch (OperationCanceledException) { return; }
         catch (Exception ex)
         {
-            ErrorDialogHelper.ShowUnknownErrorPopup($"Cannot load the subtitle from opensubtitles.org: {ex.Message}", UnknownErrorType.Network, ex);
+            ErrorDialogHelper.ShowUnknownErrorPopup($"Cannot load the subtitle from opensubtitles.com: {ex.Message}", UnknownErrorType.Network, ex);
             return;
         }
-
-        string subDir = Path.Combine(Path.GetTempPath(), App.Name, "Subs");
-        string subPath = Path.Combine(subDir, sub.SubFileName);
-        if (!Directory.Exists(subDir))
-        {
-            Directory.CreateDirectory(subDir);
-        }
-
-        var ext = Path.GetExtension(subPath).ToLower();
-        if (ext.StartsWith("."))
-        {
-            ext = ext.Substring(1);
-        }
-
-        if (!Utils.ExtensionsSubtitles.Contains(ext))
-        {
-            throw new InvalidOperationException($"'{ext}' extension is not supported");
-        }
-
-        await File.WriteAllBytesAsync(subPath, subData);
+        finally { IsBusy = false; }
 
         // TODO: L: Refactor to pass language directly at Open
         // TODO: L: Allow to load as a secondary subtitle
@@ -190,21 +229,34 @@ public class SubtitlesDownloaderDialogVM : Bindable, IDialogAware
 
         if (dialog.ShowDialog() == true)
         {
-            byte[] subData;
-
+            IsBusy = true;
+            var token = _requests.Token;
             try
             {
-                (subData, _) = await _subProvider.Download(sub);
+                var (subData, _) = await _subProvider.Download(sub, token);
+                await File.WriteAllBytesAsync(dialog.FileName, subData, token);
+                ShowDownloadStatus();
             }
+            catch (OpenSubtitlesException ex) { ShowServiceError(ex); }
+            catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                ErrorDialogHelper.ShowUnknownErrorPopup($"Cannot download the subtitle from opensubtitles.org: {ex.Message}", UnknownErrorType.Network, ex);
-                return;
+                ErrorDialogHelper.ShowUnknownErrorPopup($"Cannot download the subtitle from opensubtitles.com: {ex.Message}", UnknownErrorType.Network, ex);
             }
-
-            await File.WriteAllBytesAsync(dialog.FileName, subData);
+            finally { IsBusy = false; }
         }
     }).ObservesCanExecute(() => CanAction);
+
+    private void ShowServiceError(OpenSubtitlesException ex)
+    {
+        StatusMessage = UiLocalization.TranslateText(ex.Message);
+        if (!FL.Config.OpenSubtitles.IsConfigured || ex.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized)
+            IsApiKeySetupExpanded = true;
+    }
+
+    private void ShowDownloadStatus() => StatusMessage = _subProvider.RemainingDownloads is int remaining
+        ? string.Format(UiLocalization.TranslateText("Subtitle downloaded. Downloads remaining: {0}."), remaining)
+        : UiLocalization.TranslateText("Subtitle downloaded.");
 
     private void Playlist_OnPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -246,10 +298,16 @@ public class SubtitlesDownloaderDialogVM : Bindable, IDialogAware
     }
     public void OnDialogClosed()
     {
+        _requests.Cancel();
         FL.Player.Playlist.PropertyChanged -= Playlist_OnPropertyChanged;
     }
     public void OnDialogOpened(IDialogParameters parameters)
     {
+        if (_requests.IsCancellationRequested)
+        {
+            _requests.Dispose();
+            _requests = new CancellationTokenSource();
+        }
         // Set query from current video
         var selected = FL.Player.Playlist.Selected;
         if (selected != null)
