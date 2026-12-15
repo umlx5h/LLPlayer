@@ -9,34 +9,55 @@ public class BingTranslateService : ITranslateService
     private static readonly Lazy<BingWebSession> GlobalSession = new(() => new(new Uri("https://www.bing.com/")));
     private static readonly Lazy<BingWebSession> ChinaSession = new(() => new(new Uri("https://cn.bing.com/")));
     private readonly BingTranslateSettings _settings;
-    private readonly BingWebSession _session;
+    private readonly BingWebSession? _session;
+    private readonly EdgeBingTranslateService? _edgeService;
     private readonly bool _ownsSession;
     private string? _source, _target;
 
-    public BingTranslateService(BingTranslateSettings settings) : this(settings, SelectSession(settings)) { }
-
-    private BingTranslateService(BingTranslateSettings settings, (BingWebSession Session, bool Owned) selection)
-        : this(settings, selection.Session) => _ownsSession = selection.Owned;
+    public BingTranslateService(BingTranslateSettings settings)
+    {
+        ValidateTimeout(settings);
+        _settings = settings;
+        var origin = NormalizeEndpoint(settings.Endpoint);
+        // Edge 默认走上游接口，已有 Bing 网页配置继续使用对应会话。
+        if (string.Equals(origin.Host, "edge.microsoft.com", StringComparison.OrdinalIgnoreCase))
+            _edgeService = new EdgeBingTranslateService(settings);
+        else
+            (_session, _ownsSession) = SelectSession(origin);
+    }
 
     internal BingTranslateService(BingTranslateSettings settings, BingWebSession session)
     {
-        if (settings.TimeoutMs <= 0) throw new TranslationConfigException("Bing translation timeout must be greater than zero.");
+        ValidateTimeout(settings);
         _settings = settings;
         _session = session;
+    }
+
+    private static void ValidateTimeout(BingTranslateSettings settings)
+    {
+        if (settings.TimeoutMs <= 0) throw new TranslationConfigException("Bing translation timeout must be greater than zero.");
     }
 
     public TranslateServiceType ServiceType => TranslateServiceType.Bing;
 
     public void Initialize(Language src, TargetLanguage target)
     {
+        if (_edgeService != null)
+        {
+            _edgeService.Initialize(src, target);
+            return;
+        }
+
         var (source, _) = this.TryGetLanguage(src, target);
-        _source = MicrosoftTranslateServiceBase.ToSourceCode(source.ISO6391, _settings.Regions);
-        _target = MicrosoftTranslateServiceBase.ToTargetCode(target);
+        _source = AzureTranslateService.ToSourceCode(source.ISO6391, _settings);
+        _target = AzureTranslateService.ToTargetCode(target);
     }
 
     public async Task<string> TranslateAsync(string text, CancellationToken token)
     {
-        if (_source == null || _target == null) throw new InvalidOperationException("must be initialized");
+        if (_edgeService != null)
+            return await _edgeService.TranslateAsync(text, token).ConfigureAwait(false);
+        if (_session == null || _source == null || _target == null) throw new InvalidOperationException("must be initialized");
         token.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(text)) return text;
         if (text.Length > 1000)
@@ -70,9 +91,8 @@ public class BingTranslateService : ITranslateService
         return new Uri(uri.AbsoluteUri.TrimEnd('/') + "/");
     }
 
-    private static (BingWebSession, bool) SelectSession(BingTranslateSettings settings)
+    private static (BingWebSession, bool) SelectSession(Uri origin)
     {
-        var origin = NormalizeEndpoint(settings.Endpoint);
         // 共享的仅是同一站点公开网页会话，语言和文本仍由每个请求独立持有。
         return origin.AbsoluteUri switch
         {
@@ -84,6 +104,7 @@ public class BingTranslateService : ITranslateService
 
     public void Dispose()
     {
-        if (_ownsSession) _session.Dispose();
+        _edgeService?.Dispose();
+        if (_ownsSession) _session?.Dispose();
     }
 }

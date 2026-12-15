@@ -162,20 +162,11 @@ public class BingTranslationTests
         {
             Content = new StringContent("private-token-must-not-be-logged")
         }));
-        using var service = new TokenProbe(client);
+        using var service = new AzureTranslateService(new AzureTranslateSettings { ApiKey = "test-key" }, client);
         service.Initialize(Language.English, TargetLanguage.French);
         var exception = await Assert.ThrowsAsync<TranslationException>(() => service.TranslateAsync("hello", Token));
         exception.Data["status_code"].Should().Be("404");
         exception.ToString().Should().NotContain("private-token-must-not-be-logged");
-    }
-
-    private sealed class TokenProbe(HttpClient client) : MicrosoftTranslateServiceBase(new AzureTranslateSettings(), client)
-    {
-        protected override async Task<string> GetAccessTokenAsync(HttpClient http, CancellationToken token)
-        {
-            using var response = await http.GetAsync("https://example.test/auth", token);
-            return await ReadTokenResponseAsync(response, token);
-        }
     }
 
     private static HttpResponseMessage Reply(string value) => new(HttpStatusCode.OK) { Content = new StringContent(value) };

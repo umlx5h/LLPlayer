@@ -85,7 +85,7 @@
 
             <StackPanel>
                 <!-- Player -->
-                <StackPanel Style="{StaticResource FlowTable}" Height="310">
+                <StackPanel Style="{StaticResource FlowTable}" Height="330">
                     <TextBlock Style="{StaticResource TextHeader}" Text="Player"/>
 
                     <StackPanel Orientation="Horizontal">
@@ -111,6 +111,11 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Style="{StaticResource TextInfo}" Text="Live"/>
                         <TextBlock Style="{StaticResource TextValue}" Text="{Binding Player.IsLive}"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource TextInfo}" Text="Dynamic Range"/>
+                        <TextBlock Style="{StaticResource TextValue}" Text="{Binding Player.Renderer.TargetDynamicRange}"/>
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal">
@@ -224,7 +229,7 @@
 
             <StackPanel Grid.Column="1">
                 <!-- Video -->
-                <StackPanel Style="{StaticResource FlowTable}" Height="310">
+                <StackPanel Style="{StaticResource FlowTable}" Height="330">
                     <TextBlock Style="{StaticResource TextHeader}" Text="Video"/>
 
                     <StackPanel Orientation="Horizontal">
@@ -254,6 +259,11 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Style="{StaticResource TextInfo}" Text="Aspect Ratio"/>
                         <TextBlock Style="{StaticResource TextValue}" Text="{Binding Player.Video.AspectRatio}"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource TextInfo}" Text="Dynamic Range"/>
+                        <TextBlock Style="{StaticResource TextValue}" Text="{Binding Player.Renderer.DynamicRange}"/>
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal">

@@ -559,11 +559,22 @@ public sealed class WpfTestHost : IDisposable
             try
             {
                 // 测试使用独立 WPF 线程，不打开窗口或读写播放器配置。
-                _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 Utils.IsTesting = true;
                 typeof(Engine).GetProperty(nameof(Engine.Config))!.SetValue(null, new EngineConfig { LogLevel = LogLevel.Quiet });
-                ready.SetResult(Dispatcher.CurrentDispatcher);
-                Dispatcher.Run();
+                // 上游在启动引擎时注册调度器，测试只补做这一步。
+                var dispatcherField = typeof(Utils).GetField("uiDispatcher", BindingFlags.NonPublic | BindingFlags.Static)!;
+                var previousDispatcher = dispatcherField.GetValue(null);
+                dispatcherField.SetValue(null, application.Dispatcher);
+                try
+                {
+                    ready.SetResult(application.Dispatcher);
+                    Dispatcher.Run();
+                }
+                finally
+                {
+                    dispatcherField.SetValue(null, previousDispatcher);
+                }
             }
             catch (Exception exception)
             {

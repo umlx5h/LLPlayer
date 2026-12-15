@@ -111,22 +111,32 @@ public static class FlyleafLoader
 #if DEBUG
             LogOutput = ":debug",
             LogLevel = LogLevel.Debug,
-            FFmpegLogLevel = Flyleaf.FFmpeg.LogLevel.Warn,
+            FFmpegLogLevel = Flyleaf.FFmpeg.LogLevel.Warning,
 #endif
         };
 
         return engineConfig;
     }
 
-    private static Config DefaultConfig()
+    private static Config DefaultConfig() => new()
     {
-        Config config = new();
-        config.Demuxer.FormatOptToUnderlying =
-            true; // Mainly for HLS to pass the original query which might includes session keys
-        config.Video.GPUAdapter = ""; // Set it empty so it will include it when we save it
-        config.Subtitles.SearchLocal = true;
-        config.Subtitles.TranslateTargetLanguage = Language.Get(Utils.OriginalCulture).ToTargetLanguage() ?? TargetLanguage.EnglishAmerican; // try to set native language
+        Demuxer =
+        {   // NOTE: Same Dictionary Ref for all
+            FormatOpt              = defaultFormatOpt,
+            AudioFormatOpt         = defaultFormatOpt,
+            SubtitlesFormatOpt     = defaultFormatOpt,
+            FormatOptToUnderlying  = true, // Mainly for HLS to pass the original query which might includes session keys
+        },
+        Video =
+        {
+            GPUAdapter = "", // Set it empty so it will include it when we save it
+        },
+        Subtitles =
+        {
+            SearchLocal = true,
+            TranslateTargetLanguage = Language.Get(Utils.OriginalCulture).ToTargetLanguage() ?? TargetLanguage.EnglishAmerican, // try to set native language
+        },
+    };
 
-        return config;
-    }
+    static readonly Dictionary<string, string> defaultFormatOpt = Config.DemuxerConfig.DefaultAppFormatOpt();
 }

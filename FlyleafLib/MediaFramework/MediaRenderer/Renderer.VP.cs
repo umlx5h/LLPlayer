@@ -1,17 +1,20 @@
-﻿using System.Text.Json.Serialization;
+using System.Text.Json.Serialization;
 using System.Windows;
 
 using WPoint = System.Windows.Point;
 
 using Vortice.Direct3D11;
+using Vortice.DXGI;
 using Vortice.Mathematics;
 
 using FlyleafLib.MediaFramework.MediaFrame;
 using FlyleafLib.MediaFramework.MediaStream;
 
+using static FlyleafLib.Utils.NativeMethods;
+
 namespace FlyleafLib.MediaFramework.MediaRenderer;
 
-public unsafe partial class Renderer : IVP
+public unsafe partial class Renderer
 {
     public event EventHandler ViewportChanged;
 
@@ -36,15 +39,21 @@ public unsafe partial class Renderer : IVP
     bool            canFL, canD3;
     VPRequestType   vpRequestsIn, vpRequests; // In: From User | ProcessRequests Copy
 
-    internal unsafe delegate VideoFrame FillPlanesDelegate(ref AVFrame* frame);
+    float           autoSDRMinNits      = 0.203f;
+    float           autoSDRPeakNits     = 203;
+    float           autoHDRMinNits      = 0.0f;
+    float           autoHDRPeakNits     = 1000.0f;
+    bool            displayHDREnabled;
+    bool            hdrSwapchain;
+
+    internal delegate VideoFrame FillPlanesDelegate(ref AVFrame* frame);
     internal FillPlanesDelegate FillPlanes;
 
-    void IVP.VPRequest(VPRequestType request)
-        => VPRequest(request);
-    internal void VPRequest(VPRequestType request)
+    internal void VPRequest(VPRequestType request, bool execute = true)
     {
         vpRequestsIn |= request;
-        RenderRequest();
+        if (execute)
+            RenderRequest();
     }
 
     VideoProcessors VPSelection()
@@ -76,6 +85,10 @@ public unsafe partial class Renderer : IVP
         canFL = VideoDecoder.VideoAccelerated ||
             (!scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Pal) && (!scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Be) || scfg.PixelComp0Depth <= 8));
 
+        // 360 Panoramic mode requires Flyleaf VP (custom pixel shader)
+        if (ucfg.Pano360._enabled && canFL)
+            return VideoProcessors.Flyleaf;
+
         if (ucfg.VideoProcessor == VideoProcessors.D3D11    && canD3)
             return VideoProcessors.D3D11;
 
@@ -89,11 +102,13 @@ public unsafe partial class Renderer : IVP
 
         var fieldType = ucfg.DeInterlace == DeInterlace.Auto ? scfg.FieldOrder : (VideoFrameFormat)ucfg.DeInterlace;
 
-        if (canFL &&
-            // Alpha | Split Frame Alpha | HV Flip | BT.2020
-            (!canD3 || scfg.ColorSpace == ColorSpace.Bt2020 || ucfg.hflip || ucfg.vflip || ucfg.SplitFrameAlphaPosition != SplitFrameAlphaPosition.None || scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Alpha)) ||
+        bool requiresFL =
+            // Alpha | Split Frame Alpha | HV Flip | BT.2020/HDR
+            FLDoviSupported() || !canD3 || scfg.ColorSpace == ColorSpace.BT2020 || scfg.iccData != null || ucfg.hflip || ucfg.vflip || ucfg.SplitFrameAlphaPosition != SplitFrameAlphaPosition.None || scfg.PixelFormatDesc->flags.HasFlag(PixFmtFlags.Alpha) ||
             // SW w/o Deinterlace | Super Resolution
-            (!VideoDecoder.VideoAccelerated && fieldType == VideoFrameFormat.Progressive && !ucfg.SuperResolution))
+            (!VideoDecoder.VideoAccelerated && fieldType == VideoFrameFormat.Progressive && !ucfg.SuperResolution);
+
+        if (canFL && requiresFL)
             return VideoProcessors.Flyleaf;
 
         if (canD3)
@@ -108,7 +123,7 @@ public unsafe partial class Renderer : IVP
             Frames.SetRendererFrame(null);
         
         scfg = videoStream;
-        VPConfigHelper();
+        VPConfigHelper(true, frame);
 
         return true; // todo
     }
@@ -121,44 +136,61 @@ public unsafe partial class Renderer : IVP
     {   // Called from ProcessRequests (RenderLoop) | lockRenderLoops
         bool wasRunning = VideoDecoder.IsRunning;
         if (wasRunning)
-            VideoDecoder.Pause(); // don't call me from lock (Frames) - deadlock with Runinternal
-
-        lock(Frames)
         {
-            var oldvp = VideoProcessor;
-            VPConfigHelper(request: false); // this comes from RenderLoop
+            Monitor.Exit(lockRenderLoops);
+            VideoDecoder.Pause();
+            Monitor.Enter(lockRenderLoops);
+        }
 
-            if (oldvp == VideoProcessor)
-                return;
-
-            if (!VideoDecoder.VideoAccelerated)
+        try
+        {
+            lock (Frames)
             {
-                Frames.Dispose();
+                var oldvp = VideoProcessor;
+                var avframe = Frames.RendererFrame?.AVFrame;
+                if (avframe == null)
+                    avframe = Frames.Last?.AVFrame;
 
-                // Clear Screen
-                context.OMSetRenderTargets(SwapChain.BackBufferRtv);
-                context.ClearRenderTargetView(SwapChain.BackBufferRtv, ucfg.flBackColor);
-                SwapChain.Present(1, Vortice.DXGI.PresentFlags.None);
+                VPConfigHelper(request: false, avframe); // this comes from RenderLoop
 
-                return;
+                if (oldvp == VideoProcessor)
+                    return;
+
+                if (!VideoDecoder.VideoAccelerated)
+                {
+                    Frames.Dispose();
+
+                    // Clear Screen
+                    context.OMSetRenderTargets(SwapChain.BackBufferRtv);
+                    context.ClearRenderTargetView(SwapChain.BackBufferRtv, ucfg.flBackColor);
+                    SwapChain.Present(1, PresentFlags.None);
+
+                    return;
+                }
+
+                bool renderFrameDone = false;
+                var curFrame = Frames.First;
+                while (curFrame != null)
+                {
+                    if (Frames.RendererFrame == curFrame)
+                        renderFrameDone = true;
+
+                    VPSwitchFrame(curFrame);
+                    curFrame = curFrame.Next;
+                }
+
+                if (!renderFrameDone && Frames.RendererFrame != null)
+                    VPSwitchFrame(Frames.RendererFrame);
             }
-
-            bool renderFrameDone = false;
-            var curFrame = Frames.First;
-            while (curFrame != null)
-            {
-                if (Frames.RendererFrame != curFrame)
-                    renderFrameDone = true;
-
-                VPSwitchFrame(curFrame);
-                curFrame = curFrame.Next;
-            }
-
-            if (!renderFrameDone && Frames.RendererFrame != null)
-                VPSwitchFrame(Frames.RendererFrame);
-
+        }
+        finally
+        {
             if (wasRunning)
+            {
+                Monitor.Exit(lockRenderLoops);
                 VideoDecoder.Start();
+                Monitor.Enter(lockRenderLoops);
+            }
         }
     }
     void VPSwitchFrame(VideoFrame mFrame)
@@ -189,13 +221,19 @@ public unsafe partial class Renderer : IVP
             }
         }
     }
-    void VPConfigHelper(bool request = true)
+    void VPConfigHelper(bool request, AVFrame* frame)
     {
+        if (scfg == null)
+            return;
+
         vpRequestsIn   &= ~VPRequestType.ReConfigVP;
         var oldVP       = VideoProcessor;
-        var vpRequests  = VPRequestType.RotationFlip | VPRequestType.Crop | VPRequestType.UpdatePS; // TBR: we should set them all here as we don't compare with previous states
+        var vpRequests  = VPRequestType.RotationFlip | VPRequestType.Crop | VPRequestType.UpdatePS | VPRequestType.UpdateSwapChain; // TBR: we should set them all here as we don't compare with previous states
         VideoProcessor  = VPSelection();
-
+        isPQSpline      = false;
+        isDovi          = false;
+        DynamicRange    = "SDR";
+        
         if (CanTrace) Log.Trace($"Preparing planes for {scfg.PixelFormatStr} with {VideoProcessor}");
 
         if (VideoProcessor == VideoProcessors.D3D11)
@@ -207,7 +245,7 @@ public unsafe partial class Renderer : IVP
                 D3FiltersSync();
             }
 
-            D3Config();
+            D3Config(frame);
         }
         else
         {
@@ -235,11 +273,13 @@ public unsafe partial class Renderer : IVP
                 }
             }
 
-            FLSwsConfig();
+            FLSwsConfig(frame);
         }
 
         if (player != null)
         {
+            RaiseUI(nameof(DynamicRange));
+
             if (request)
                 VPRequest(vpRequests);
             else
@@ -259,14 +299,145 @@ public unsafe partial class Renderer : IVP
         if (CanDebug) Log.Debug($"Prepared planes for {scfg.PixelFormatStr} with {VideoProcessor} [{psCase}]");
     }
 
-    void IVP.MonitorChanged(GPUOutput monitor)
+    internal void UpdateDisplay()
     {
-        ucfg.MaxVerticalResolutionAuto  = monitor.Height;
-        ucfg.SDRDisplayNitsAuto         = monitor.MaxLuminance;
-        // currently not used (int accurate instead of double)
-        //refreshRateTicks = (int)((1.0 / monitor.RefreshRate) * 1000 * 10000);
+        var output = GetCurrentOutput();
+        if (output == null)
+            return;
+
+        bool    updated         = false;
+        bool    hdrStateUpdated = false;
+        float   sdrMinNits      = 0.203f;
+        float   sdrPeakNits     = 203.0f;
+        float   hdrMinNits      = 0.0f;
+        float   hdrPeakNits     = 1000.0f;
+        bool    hdrEnabled      = false;
+
+        try
+        {
+            var desc = output.Description;
+
+            DisplayConfig.TryGetHDRInfo(desc.DeviceName, out var hdr);
+            hdrEnabled = hdr.Enabled;
+
+            IDXGIOutput6 output6;
+            try { output6 = output.QueryInterfaceOrNull<IDXGIOutput6>(); } finally { }
+
+            if (output6 != null)
+            {
+                var desc1 = output6.Description1;
+
+                sdrMinNits = desc1.MinLuminance;
+                if (!hdr.Supported)
+                    sdrPeakNits = desc1.MaxLuminance;
+
+                if (hdr.Supported)
+                {
+                    hdrMinNits = MathF.Max(desc1.MinLuminance, 0.0f);
+                    if (desc1.MaxLuminance > 0)
+                        hdrPeakNits = desc1.MaxLuminance;
+                }
+
+                var coord = desc1.DesktopCoordinates;
+                if (ucfg.MaxVerticalResolutionAuto != coord.Bottom - coord.Top)
+                {
+                    updated = true;
+                    ucfg.MaxVerticalResolutionAuto = coord.Bottom - coord.Top;
+                }
+
+                output6.Dispose();
+            }
+
+            // When Windows HDR is enabled, this is the white level used for SDR
+            // content on the HDR desktop. It remains our SDR-swapchain target.
+            if (hdr.Enabled && hdr.SDRWhiteNits is float sdrWhite)
+                sdrPeakNits = sdrWhite;
+        }
+        catch { }
+        finally
+        {
+            output.Dispose();
+        }
+
+        if (autoSDRMinNits != sdrMinNits)
+        {
+            autoSDRMinNits = sdrMinNits;
+            updated = true;
+        }
+
+        if (autoSDRPeakNits != sdrPeakNits)
+        {
+            autoSDRPeakNits = sdrPeakNits;
+            updated = true;
+        }
+
+        if (autoHDRMinNits != hdrMinNits)
+        {
+            autoHDRMinNits = hdrMinNits;
+            updated = true;
+        }
+
+        if (autoHDRPeakNits != hdrPeakNits)
+        {
+            autoHDRPeakNits = hdrPeakNits;
+            updated = true;
+        }
+
+        if (displayHDREnabled != hdrEnabled)
+        {
+            displayHDREnabled = hdrEnabled;
+            hdrStateUpdated = true;
+        }
+
+        if (hdrStateUpdated)
+            vpRequestsIn |= VPRequestType.UpdateSwapChain;
+
+        if (updated)
+            FLUpdateTargetNits();
+
+        if (updated || hdrStateUpdated)
+            RenderRequest();
     }
-    void IVP.UpdateSize(int width, int height)
+
+    void UpdateHDRSwapchain()
+    {
+        bool enabled = CanHDRDisplay;
+        
+        if (SwapChain.Disposed)
+            enabled = false;
+        else
+        {
+            if (SwapChain.HDR != enabled)
+                SwapChain.SetHDR(enabled);
+
+            enabled = SwapChain.HDR;
+        }
+
+        if (hdrSwapchain != enabled)
+        {
+            hdrSwapchain = enabled;
+            FLUpdateTargetNits();
+
+            if (VideoProcessor == VideoProcessors.D3D11)
+                vpRequests |= VPRequestType.Resize;
+        }
+    }
+
+    IDXGIOutput GetCurrentOutput()
+    {
+        nint monitor = MonitorFromWindow(SwapChain.ControlHwnd, MonitorOptions.MONITOR_DEFAULTTONEAREST);
+
+        for (uint i = 0; DXGIAdapter.EnumOutputs(i, out var output).Success; i++)
+        {
+            if (output.Description.Monitor == monitor)
+                return output;
+
+            output.Dispose();
+        }
+
+        return null;
+    }
+    internal void UpdateSize(int width, int height)
     {
         ControlWidth    = width;
         ControlHeight   = height;
@@ -279,7 +450,6 @@ public unsafe partial class Renderer : IVP
         if (ucfg.AspectRatio == AspectRatio.Fill)
             curRatio = fillRatio;
 
-        vpRequests &= ~VPRequestType.Resize;
         vpRequests |=  VPRequestType.Viewport;
     }
     void SetViewport(int width, int height)
@@ -333,7 +503,6 @@ public unsafe partial class Renderer : IVP
                 player?.Host?.Player_RatioChanged(curRatio);
         }
         
-        vpRequests &= ~VPRequestType.RotationFlip;
         vpRequests |=  VPRequestType.Viewport;
     }
     void SetAspectRatio()
@@ -352,13 +521,11 @@ public unsafe partial class Renderer : IVP
         if (isKeep)
             player?.Host?.Player_RatioChanged(curRatio); // return handled and avoid SetViewport?*
 
-        vpRequests &= ~VPRequestType.AspectRatio;
         vpRequests |=  VPRequestType.Viewport;
     }
     void SetBackColor()
     {
         vc?.VideoProcessorSetOutputBackgroundColor(vp, false, ucfg.d3BackColor);
-        vpRequests &= ~VPRequestType.BackColor;
         vpRequests |=  VPRequestType.Viewport;
     }
 
@@ -408,14 +575,25 @@ enum VPRequestType
     Viewport        = 1 << 6,
 
     Deinterlace     = 1 << 7,   // D3D11
-    HDRtoSDR        = 1 << 8,   // Flyleaf
-    UpdatePS        = 1 << 9,   // Flyleaf
-    UpdateVS        = 1 << 10,  // Flyleaf
+    UpdatePS        = 1 << 8,   // Flyleaf
+    UpdateVS        = 1 << 9,   // Flyleaf
+    UpdateHDR       = 1 << 10,
+    UpdatePano      = 1 << 11,  // Flyleaf - 360 Panoramic params update
+    UpdateSwapChain = 1 << 12,  // SDR <-> HDR/scRGB output
 }
 
 public class VPConfig : NotifyPropertyChanged
 {
-    internal IVP vp;
+    internal Renderer vp { get => _vp; set { _vp = value; Pano360.vp = value; } }
+    Renderer _vp;
+
+    // === Pano 360 ===
+
+    /// <summary>
+    /// 360 Panoramic video projection settings
+    /// </summary>
+    [JsonIgnore]
+    public Pano360Config Pano360 { get; } = new();
 
     // === VP / Swap Chain ===
 
@@ -423,6 +601,13 @@ public class VPConfig : NotifyPropertyChanged
     internal CornerRadius cornerRadius;
 
     public SwapChainFormat  SwapChainFormat         { get; set; } = SwapChainFormat.BGRA;
+
+    /// <summary>
+    /// Allows Flyleaf HDR/Dolby content to use an FP16 scRGB swapchain when
+    /// Windows HDR is enabled on the current display. SDR remains the fallback.
+    /// </summary>
+    public bool             AllowHDRSwapchain       { get => allowHDRSwapchain; set { if (Set(ref allowHDRSwapchain, value)) vp?.VPRequest(VPRequestType.UpdateSwapChain); } }
+    bool allowHDRSwapchain = true;
 
     /// <summary>
     /// Whether VSync should be enabled (0: Disabled, 1: Enabled)
@@ -590,16 +775,50 @@ public class VPConfig : NotifyPropertyChanged
     }
 }
 
-internal interface IVP
-{   // TODO: To use different VPs (such as Child / Extractor etc.)
-    public int          ControlWidth    { get; }
-    public int          ControlHeight   { get; }
-    public int          SideXPixels     { get; }
-    public int          SideYPixels     { get; }
-    public SwapChain    SwapChain       { get; }
-    public Viewport     Viewport        { get; }
 
-    void VPRequest(VPRequestType request);
-    void UpdateSize(int width, int height);
-    void MonitorChanged(GPUOutput monitor);
+/// <summary>
+/// Configuration for 360 panoramic (equirectangular) video projection
+/// </summary>
+public class Pano360Config : NotifyPropertyChanged
+{
+    internal Renderer vp;
+
+    /// <summary>
+    /// Enables 360 panoramic projection mode (forces Flyleaf VP)
+    /// </summary>
+    public bool Enabled { get => _enabled; set { if (Set(ref _enabled, value)) vp?.VPRequest(VPRequestType.ReConfigVP); } }
+    internal bool _enabled;
+
+    /// <summary>
+    /// Horizontal rotation [0.0, 1.0], 0.5 = front
+    /// </summary>
+    [JsonIgnore]
+    public double RotationX { get => _rotationX; set { if (Set(ref _rotationX, value)) vp?.VPRequest(VPRequestType.UpdatePano); } }
+    internal double _rotationX = 0.5;
+
+    /// <summary>
+    /// Vertical rotation [0.01, 0.99], 0.5 = horizon
+    /// </summary>
+    [JsonIgnore]
+    public double RotationY { get => _rotationY; set { if (Set(ref _rotationY, Math.Clamp(value, 0.01, 0.99))) vp?.VPRequest(VPRequestType.UpdatePano); } }
+    internal double _rotationY = 0.5;
+
+    /// <summary>
+    /// Zoom level [0.1, 2.0], default 0.5
+    /// </summary>
+    [JsonIgnore]
+    public double Zoom { get => _zoom; set { if (Set(ref _zoom, Math.Clamp(value, 0.1, 2.0))) vp?.VPRequest(VPRequestType.UpdatePano); } }
+    internal double _zoom = 0.5;
+
+    /// <summary>
+    /// Field of view in degrees [30, 150], default 90
+    /// </summary>
+    [JsonIgnore]
+    public double Fov { get => _fov; set { if (Set(ref _fov, Math.Clamp(value, 30.0, 150.0))) vp?.VPRequest(VPRequestType.UpdatePano); } }
+    internal double _fov = 90.0;
+
+    /// <summary>
+    /// Reset all pano parameters to defaults
+    /// </summary>
+    public void Reset() { RotationX = 0.5; RotationY = 0.5; Zoom = 0.5; Fov = 90.0; }
 }

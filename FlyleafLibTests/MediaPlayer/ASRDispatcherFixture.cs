@@ -17,8 +17,17 @@ public sealed class ASRDispatcherFixture : IDisposable
             {
                 // Release 与 Debug 均使用真实调度线程，不创建或显示窗口。
                 var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                ready.TrySetResult(Dispatcher.CurrentDispatcher);
-                application.Run();
+                Dispatcher previousDispatcher = Utils.uiDispatcher;
+                Utils.uiDispatcher = application.Dispatcher;
+                try
+                {
+                    ready.TrySetResult(application.Dispatcher);
+                    application.Run();
+                }
+                finally
+                {
+                    Utils.uiDispatcher = previousDispatcher;
+                }
             }
             catch (Exception exception)
             {

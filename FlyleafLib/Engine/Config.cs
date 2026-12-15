@@ -73,9 +73,6 @@ public class Config : NotifyPropertyChanged
         config.Loaded       = true;
         config.LoadedPath   = path;
 
-        if (config.Audio.FiltersEnabled && Engine.Config.FFmpegLoadProfile == LoadProfile.Main)
-            config.Audio.FiltersEnabled = false;
-
         // TODO: L: refactor
         config.Player.config = config;
         config.Demuxer.config = config;
@@ -146,9 +143,9 @@ public class Config : NotifyPropertyChanged
         if (!parsed || loadedVer <= System.Version.Parse("0.2.1"))
         {
             // for FlyleafLib v3.8.3, Ensure extension_picky is set
-            Demuxer.FormatOpt = DemuxerConfig.DefaultVideoFormatOpt();
-            Demuxer.AudioFormatOpt = DemuxerConfig.DefaultVideoFormatOpt();
-            Demuxer.SubtitlesFormatOpt = DemuxerConfig.DefaultVideoFormatOpt();
+            Demuxer.FormatOpt = DemuxerConfig.DefaultAppFormatOpt();
+            Demuxer.AudioFormatOpt = DemuxerConfig.DefaultAppFormatOpt();
+            Demuxer.SubtitlesFormatOpt = DemuxerConfig.DefaultAppFormatOpt();
 
 
             // for subtitles search #91
@@ -180,6 +177,14 @@ public class Config : NotifyPropertyChanged
             {
                 Player.KeyBindings.Keys.Add(new KeyBinding { Ctrl = true, Key = System.Windows.Input.Key.A, IsKeyUp = true, Action = KeyBindingAction.Custom, ActionName = "ToggleSubsAutoTextCopy" });
             }
+        }
+
+        if (parsed && loadedVer <= System.Version.Parse("0.3.0"))
+        {
+            // for FlyleafLib v3.11.3
+            Demuxer.FormatOpt = DemuxerConfig.DefaultAppFormatOpt();
+            Demuxer.AudioFormatOpt = DemuxerConfig.DefaultAppFormatOpt();
+            Demuxer.SubtitlesFormatOpt = DemuxerConfig.DefaultAppFormatOpt();
         }
     }
 
@@ -442,7 +447,7 @@ public class Config : NotifyPropertyChanged
                    config.Player.MinBufferDuration = value;
             }
         }
-        long _BufferDuration = 30 * (long)1000 * 10000;
+        long _BufferDuration = 3 * (long)1000 * 10000; // At least 3 sec. required for weird/delayed interleaved audio with video
 
         /// <summary>
         /// Maximuim allowed packets for buffering (as an extra check along with BufferDuration)
@@ -468,8 +473,8 @@ public class Config : NotifyPropertyChanged
         /// avformat_close_input timeout (ticks) for protocols that support interrupts
         /// </summary>
         public long             CloseTimeout        { get => closeTimeout; set { closeTimeout = value; closeTimeoutMs = value / 10000; } }
-        private long closeTimeout = 1 * 1000 * 10000;
-        internal long closeTimeoutMs = 1 * 1000;
+        private long closeTimeout = 10 * 1000 * 10000;
+        internal long closeTimeoutMs = 10 * 1000;
 
         /// <summary>
         /// avformat_open_input + avformat_find_stream_info timeout (ticks) for protocols that support interrupts (should be related to probesize/analyzeduration)
@@ -482,22 +487,22 @@ public class Config : NotifyPropertyChanged
         /// av_read_frame timeout (ticks) for protocols that support interrupts
         /// </summary>
         public long             ReadTimeout         { get => readTimeout; set { readTimeout = value; readTimeoutMs = value / 10000; } }
-        private long readTimeout = 10 * 1000 * 10000;
-        internal long readTimeoutMs = 10 * 1000;
+        private long readTimeout = 30 * 1000 * 10000;
+        internal long readTimeoutMs = 30 * 1000;
 
         /// <summary>
         /// av_read_frame timeout (ticks) for protocols that support interrupts (for Live streams)
         /// </summary>
         public long             ReadLiveTimeout     { get => readLiveTimeout; set { readLiveTimeout = value; readLiveTimeoutMs = value / 10000; } }
-        private long readLiveTimeout = 20 * 1000 * 10000;
-        internal long readLiveTimeoutMs = 20 * 1000;
+        private long readLiveTimeout = 60 * 1000 * 10000;
+        internal long readLiveTimeoutMs = 60 * 1000;
 
         /// <summary>
         /// av_seek_frame timeout (ticks) for protocols that support interrupts
         /// </summary>
         public long             SeekTimeout         { get => seekTimeout; set { seekTimeout = value; seekTimeoutMs = value / 10000; } }
-        private long seekTimeout = 8 * 1000 * 10000;
-        internal long seekTimeoutMs = 8 * 1000;
+        private long seekTimeout = 30 * 1000 * 10000;
+        internal long seekTimeoutMs = 30 * 1000;
 
         /// <summary>
         /// Forces Input Format
@@ -538,43 +543,43 @@ public class Config : NotifyPropertyChanged
         /// FFmpeg's format options for demuxer
         /// </summary>
         public Dictionary<string, string>
-                                FormatOpt           { get; set; } = DefaultVideoFormatOpt();
+                                FormatOpt           { get; set; } = DefaultFormatOpt();
         public Dictionary<string, string>
-                                AudioFormatOpt      { get; set; } = DefaultVideoFormatOpt();
+                                AudioFormatOpt      { get; set; } = DefaultFormatOpt();
 
         public Dictionary<string, string>
-                                SubtitlesFormatOpt  { get; set; } = DefaultVideoFormatOpt();
+                                SubtitlesFormatOpt  { get; set; } = DefaultFormatOpt();
 
-        public static Dictionary<string, string> DefaultVideoFormatOpt()
+        public static Dictionary<string, string> DefaultFormatOpt() => new()
         {
-            // TODO: Those should be set based on the demuxer format/protocol (to avoid false warnings about invalid options and best fit for the input, eg. live stream)
+            // HTTP
+            ["user_agent"]      = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/92.0.4515.159 Safari/537.36",
 
-            Dictionary<string, string> defaults = new()
-            {
-                // General
-                { "probesize",          (50 * (long)1024 * 1024).ToString() },      // (Bytes) Default 5MB | Higher for weird formats (such as .ts?) and 4K/Hevc
-                { "analyzeduration",    (10 * (long)1000 * 1000).ToString() },      // (Microseconds) Default 5 seconds | Higher for network streams
+            // HLS
+            ["http_persistent"] = "0", // TBR: Currently hls.c bug with AVERROR_EXIT (from our interrupts)
+        };
 
-                // HTTP
-                { "reconnect",          "1" },                                       // auto reconnect after disconnect before EOF
-                { "reconnect_streamed", "1" },                                       // auto reconnect streamed / non seekable streams (this can cause issues with HLS ts segments - disable this or http_persistent)
-                { "reconnect_delay_max","7" },                                       // max reconnect delay in seconds after which to give up
-                { "user_agent",         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/92.0.4515.159 Safari/537.36" },
+        public static Dictionary<string, string> DefaultAppFormatOpt()
+        {
+            var opts = DefaultFormatOpt();
 
-                { "extension_picky",    "0" },                                       // Added in ffmpeg v7.1.1 and causes issues when enabled with allowed extentions #577
+            opts["probesize"]           = $"{50L * 1024 * 1024}";
+            opts["analyzeduration"]     = $"{TimeSpan.FromSeconds(10).TotalMicroseconds}";
+            opts["extension_picky"]     = "0";
+            opts["rtsp_transport"]      = "tcp";
 
-                // HLS
-                { "http_persistent",    "0" },                                       // Disables keep alive for HLS - mainly when use reconnect_streamed and non-live HLS streams
+            // HTTP | Bounded requests (YT throttling) | Update: This seems to be resolved properly with deno.exe
+            //opts["multiple_requests"]   = "1";
+            //opts["request_size"]        = "2097152";
+            //opts["request_size"]        = "8388608";
 
-                // RTSP
-                { "rtsp_transport",     "tcp" },                                     // Seems UDP causing issues
-            };
+            // HTTP | Recover premature disconnections (YT external audio)
+            opts["reconnect"]           = "1";
+            //opts["reconnect_on_network_error"] = "1";
+            //opts["reconnect_on_http_error"]    = "500,502,503,504";
+            //opts["reconnect_delay_max"]        = "5";
 
-            //defaults.Add("live_start_index",   "-1");
-            //defaults.Add("timeout",           (2 * (long)1000 * 1000).ToString());      // (Bytes) Default 5MB | Higher for weird formats (such as .ts?)
-            //defaults.Add("rw_timeout",     (2 * (long)1000 * 1000).ToString());      // (Microseconds) Default 5 seconds | Higher for network streams
-
-            return defaults;
+            return opts;
         }
 
         public Dictionary<string, string> GetFormatOptPtr(MediaType type)
@@ -601,7 +606,7 @@ public class Config : NotifyPropertyChanged
         /// Maximum video frames to be decoded and processed for rendering
         /// </summary>
         public int              MaxVideoFrames      { get => _MaxVideoFrames;   set { if (Set(ref _MaxVideoFrames, value)) { player?.RefreshMaxVideoFrames(); } } }
-        int _MaxVideoFrames = 4;
+        int _MaxVideoFrames = 4; // At least 4 required for smooth playback (can cause audio crackling)
         internal void SetMaxVideoFrames(int maxVideoFrames) { _MaxVideoFrames = maxVideoFrames; RaiseUI(nameof(MaxVideoFrames)); } // can be updated by video decoder if fails to allocate them
 
         /// <summary>
@@ -748,6 +753,30 @@ public class Config : NotifyPropertyChanged
         public int              MaxVerticalResolution       => MaxVerticalResolutionCustom == 0 ? (MaxVerticalResolutionAuto != 0 ? MaxVerticalResolutionAuto : 1080) : MaxVerticalResolutionCustom;
 
         /// <summary>
+        /// Monitor's SDR Minimum Nits (Auto: -1)
+        /// </summary>
+        public float            TargetSDRMinNits            { get => _targetSDRMinNits;    set {  if (Set(ref _targetSDRMinNits, value)) player?.Renderer?.FLUpdateTargetNitsConfig(false); } }
+        float _targetSDRMinNits = -1;
+
+        /// <summary>
+        /// Monitor's SDR Maximum Nits (Auto: -1)
+        /// </summary>
+        public float            TargetSDRPeakNits           { get => _targetSDRPeakNits;    set {  if (Set(ref _targetSDRPeakNits, value)) player?.Renderer?.FLUpdateTargetNitsConfig(false); } }
+        float _targetSDRPeakNits = -1;
+
+        /// <summary>
+        /// Monitor's HDR Minimum Nits (Auto: -1)
+        /// </summary>
+        public float            TargetHDRMinNits            { get => _targetHDRMinNits;    set {  if (Set(ref _targetHDRMinNits, value)) player?.Renderer?.FLUpdateTargetNitsConfig(true); } }
+        float _targetHDRMinNits = -1;
+
+        /// <summary>
+        /// Monitor's HDR Maximum Nits (Auto: -1)
+        /// </summary>
+        public float            TargetHDRPeakNits           { get => _targetHDRPeakNits;    set {  if (Set(ref _targetHDRPeakNits, value)) player?.Renderer?.FLUpdateTargetNitsConfig(true); } }
+        float _targetHDRPeakNits = -1;
+
+        /// <summary>
         /// Sets Super Resolution (Nvidia / Intel - D3D11VP only)
         /// </summary>
         public bool             SuperResolution             { get => _SuperResolution;  set { if (Set(ref _SuperResolution, value)) player?.Renderer?.VPRequest(VPRequestType.Viewport); } }
@@ -783,37 +812,6 @@ public class Config : NotifyPropertyChanged
         /// </summary>
         public bool             DoubleRate                  { get => _DoubleRate;       set => Set(ref _DoubleRate, value); }
         bool _DoubleRate = true;
-
-        /// <summary>
-        /// The HDR to SDR method that will be used by the pixel shader
-        /// </summary>
-        public HDRtoSDRMethod   HDRtoSDRMethod              { get => _HDRtoSDRMethod;   set { if (Set(ref _HDRtoSDRMethod, value))  player?.Renderer?.VPRequest(VPRequestType.HDRtoSDR); } }
-        HDRtoSDRMethod _HDRtoSDRMethod = HDRtoSDRMethod.Hable;
-
-       /// <summary>
-        /// SDR Display Peak Luminance - tonemap for HDR to SDR (based on Auto/Custom)
-        /// </summary>
-        [JsonIgnore]
-        public float SDRDisplayNits
-        {
-            get => SDRDisplayNitsCustom == 0 ? (SDRDisplayNitsAuto != 0 ? SDRDisplayNitsAuto : 200) : SDRDisplayNitsCustom;
-            set => SDRDisplayNitsCustom = value;
-        }
-
-        /// <summary>
-        /// SDR Display Peak Luminance - tonemap for HDR to SDR (Recommended)
-        /// </summary>
-        [JsonIgnore]
-        public float            SDRDisplayNitsAuto          { get => _SDRDisplayNitsAuto;   set { if (Set(ref _SDRDisplayNitsAuto, value) && _SDRDisplayNitsCustom == 0) { player?.Renderer?.VPRequest(VPRequestType.HDRtoSDR); RaiseUI(nameof(SDRDisplayNits)); } } }
-        float _SDRDisplayNitsAuto;
-
-        /// <summary>
-        /// SDR Display Peak Luminance - tonemap for HDR to SDR (Custom)
-        /// </summary>
-        public float            SDRDisplayNitsCustom        { get => _SDRDisplayNitsCustom; set { if (Set(ref _SDRDisplayNitsCustom, value)) { player?.Renderer?.VPRequest(VPRequestType.HDRtoSDR); } } }
-        float _SDRDisplayNitsCustom;
-
-        //public SwapChainFormat  SwapChainFormat             { get; set; } = SwapChainFormat.BGRA;
 
         /// <summary>
         /// Enables custom Direct2D drawing over playback frames
@@ -914,12 +912,6 @@ public class Config : NotifyPropertyChanged
             if (player.Audio.Volume == 0) return;
             player.Audio.Volume = Math.Max(player.Audio.Volume - VolumeOffset, 0);
         }
-
-        /// <summary>
-        /// Uses FFmpeg filters instead of Swr (better speed quality and support for extra filters, requires avfilter-X.dll)
-        /// </summary>
-        public bool             FiltersEnabled      { get => _FiltersEnabled; set { if (Set(ref _FiltersEnabled, value && Engine.Config.FFmpegLoadProfile != LoadProfile.Main)) player?.AudioDecoder.SetupFiltersOrSwr(); } }
-        bool _FiltersEnabled = true;
 
         /// <summary>
         /// List of filters for post processing the audio samples (experimental)<br/>
@@ -1129,6 +1121,12 @@ public class Config : NotifyPropertyChanged
         public bool EnabledCached { get; set => Set(ref field, value); } = true;
 
         public bool OpenAutomaticSubs { get; set => Set(ref field, value); }
+
+        /// <summary>
+        /// Whether to automatically start ASR (Whisper) on the primary subtitle when a media file is opened.
+        /// Skipped for live streams and when no ASR engine/model is available.
+        /// </summary>
+        public bool AutoStartASR { get; set => Set(ref field, value); }
 
         /// <summary>
         /// Subtitle languages preference by priority
@@ -1445,9 +1443,9 @@ public class EngineConfig
     /// <summary>
     /// Sets FFmpeg logger's level
     /// </summary>
-    public Flyleaf.FFmpeg.LogLevel
+    public FF.LogLevel
                     FFmpegLogLevel          { get => _FFmpegLogLevel; set { _FFmpegLogLevel = value; if (Engine.IsLoaded) FFmpegEngine.SetLogLevel(); } }
-    Flyleaf.FFmpeg.LogLevel _FFmpegLogLevel = Flyleaf.FFmpeg.LogLevel.Quiet;
+    FF.LogLevel _FFmpegLogLevel = FF.LogLevel.Quiet;
 
     /// <summary>
     /// Whether configuration has been loaded from file

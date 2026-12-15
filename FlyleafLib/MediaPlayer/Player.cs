@@ -505,12 +505,6 @@ public unsafe partial class Player : NotifyPropertyChanged, IDisposable
         Data        = new(this);
         Commands    = new(this);
 
-        if (Config.Player.Usage == Usage.Audio)
-        {
-            Config.Video.Enabled = false;
-            Config.Subtitles.Enabled = false;
-        }
-
         decoder = new(Config, PlayerId, true, this);
         Engine.AddPlayer(this);
 
@@ -527,11 +521,19 @@ public unsafe partial class Player : NotifyPropertyChanged, IDisposable
         DataDemuxer      = decoder.DataDemuxer;
         Playlist         = decoder.Playlist;
 
-        // We keep the same instance
-        Renderer        = VideoDecoder.Renderer;
-        vFrames         = Renderer.Frames;
-        vPackets        = VideoDemuxer.VideoPackets;
-
+        if (Config.Player.Usage == Usage.Audio)
+        {
+            Config.Video.Enabled = false;
+            Config.Subtitles.Enabled = false;
+        }
+        else
+        {
+            // We keep the same instance
+            Renderer        = VideoDecoder.Renderer;
+            vFrames         = Renderer.Frames;
+            vPackets        = VideoDemuxer.VideoPackets;
+        }
+        
         UpdateMainDemuxer();
 
         decoder.OpenAudioStreamCompleted               += Decoder_OpenAudioStreamCompleted;
@@ -544,6 +546,7 @@ public unsafe partial class Player : NotifyPropertyChanged, IDisposable
         decoder.OpenExternalSubtitlesStreamCompleted   += Decoder_OpenExternalSubtitlesStreamCompleted;
 
         AudioDecoder.CodecChanged   = Decoder_AudioCodecChanged;
+        AudioDecoder.FormatChanged  = Decoder_AudioFormatChanged;
         VideoDecoder.CodecChanged   = Decoder_VideoCodecChanged;
         VideoDecoder.OpeningCodec   = () => { OnOpeningVideoStream(new() { Player = this, VideoStream = VideoDecoder.VideoStream, VideoAcceleration = VideoDecoder.VideoAccelerated }); };
         decoder.RecordingCompleted += (o, e) => { IsRecording = false; };
@@ -557,6 +560,7 @@ public unsafe partial class Player : NotifyPropertyChanged, IDisposable
         status = Status.Stopped;
         Reset();
 
+        InitializeKeyBindingActions();
         Config.SetPlayer(this);
         Log.Debug("Created");
     }
@@ -572,17 +576,15 @@ public unsafe partial class Player : NotifyPropertyChanged, IDisposable
             if (IsDisposed)
                 return;
 
-            try
-            {
-                Initialize();
-                Audio.Dispose();
-                decoder.Dispose();
-                Host?.Player_Disposed();
-                Log.Info("Disposed");
-            } catch (Exception e) { Log.Warn($"Disposed ({e.Message})"); }
+            Initialize();
 
             IsDisposed = true;
         }
+
+        Audio.Dispose();
+        decoder.Dispose(); // with lockActions, Deadlock with Pause (from Renderer.Dispose)
+        Host?.Player_Disposed();
+        Log.Info("Disposed");
     }
     internal void RefreshMaxVideoFrames()
     {

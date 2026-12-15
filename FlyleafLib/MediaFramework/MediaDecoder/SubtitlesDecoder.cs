@@ -31,7 +31,7 @@ public unsafe class SubtitlesDecoder : DecoderBase
             return false;
         }
 
-        if (CanDebug) Log.Debug($"Using {avcodec_get_name(codec->id)} codec");
+        if (CanDebug) Log.Debug($"Using {avcodec_get_name_str(codec->id)} codec");
 
         codecCtx = avcodec_alloc_context3(codec); // Pass codec to use default settings
         if (codecCtx == null)
@@ -59,7 +59,7 @@ public unsafe class SubtitlesDecoder : DecoderBase
         var codecOpts = Config.Decoder.SubtitlesCodecOpt;
         AVDictionary* avopt = null;
         foreach(var optKV in codecOpts)
-            _ = av_dict_set(&avopt, optKV.Key, optKV.Value, 0);
+            _ = av_dict_set(ref avopt, optKV.Key, optKV.Value, 0);
 
         ret = avcodec_open2(codecCtx, null, avopt == null ? null : &avopt);
         if (ret < 0)
@@ -213,7 +213,7 @@ public unsafe class SubtitlesDecoder : DecoderBase
                 pts += subFrame.sub.start_display_time /*ms*/ * 10000L;
 
                 if (!filledFromCodec) // TODO: CodecChanged? And when findstreaminfo is disabled as it is an external demuxer will not know the main demuxer's start time
-                {
+                {   // should update also the subs renderer (w/h & other?*)
                     filledFromCodec = true;
                     SubtitlesStream.Refresh(this);
                     CodecChanged?.Invoke(this);
