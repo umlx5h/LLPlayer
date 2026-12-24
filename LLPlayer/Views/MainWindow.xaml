@@ -94,6 +94,7 @@
             PanRotateOnShiftWheel="None"
             PanZoomOnCtrlWheel="None"
             AttachedDragMove="None"
+            SwapOnDrop="None"
             ToggleFullScreenOnDoubleClick="None">
             <view:FlyleafOverlay />
         </flyleaf:FlyleafHost>
