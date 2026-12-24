@@ -4,6 +4,7 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using FlyleafLib;
@@ -137,7 +138,7 @@ public class AppConfig : Bindable
     #endregion
 
     // TODO: L: should be move to AppConfigSubs?
-    public bool SidebarLeft
+    public Dock SidebarPosition
     {
         get;
         set
@@ -145,12 +146,29 @@ public class AppConfig : Bindable
             if (Set(ref field, value))
             {
                 OnPropertyChanged(nameof(SidebarFlowDirection));
+                OnPropertyChanged(nameof(IsSidebarLayoutHorizontal));
+                OnPropertyChanged(nameof(SidebarPositionIcon));
             }
         }
-    }
+    } = Dock.Right;
 
     [JsonIgnore]
-    public FlowDirection SidebarFlowDirection => !SidebarLeft ? FlowDirection.LeftToRight : FlowDirection.RightToLeft;
+    public bool IsSidebarLayoutHorizontal => SidebarPosition is Dock.Left or Dock.Right;
+
+    [JsonIgnore]
+    public PackIconKind SidebarPositionIcon => SidebarPosition switch
+    {
+        Dock.Left => PackIconKind.DockLeft,
+        Dock.Top => PackIconKind.DockTop,
+        Dock.Bottom => PackIconKind.DockBottom,
+        Dock.Right => PackIconKind.DockRight,
+        _ => throw new InvalidOperationException()
+    };
+
+    public int SidebarHeight { get; set => Set(ref field, value); } = 240;
+
+    [JsonIgnore]
+    public FlowDirection SidebarFlowDirection => SidebarPosition == Dock.Left ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
 
     public int SidebarWidth { get; set => Set(ref field, value); } = 300;
 

@@ -295,17 +295,8 @@ Right Click: Open Context Menu</ToolTip>
                 <Button Grid.Column="9" Style="{StaticResource IconButton}" Content="{materialDesign:PackIcon Kind=SettingsOutline}" Command="{Binding FL.Action.CmdOpenWindowSettings}" ToolTip="Open Settings"/>
 
                 <!-- Toggle Sub Sidebar -->
-                <Button Grid.Column="10" Command="{Binding FL.Action.CmdToggleSidebar}" ToolTip="Toggle Sub Sidebar">
-                    <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
-                            <Setter Property="Content" Value="{materialDesign:PackIcon Kind=DockRight}"/>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding FL.Config.SidebarLeft}" Value="True">
-                                    <Setter Property="Content" Value="{materialDesign:PackIcon Kind=DockLeft}"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Button.Style>
+                <Button Grid.Column="10" Style="{StaticResource IconButton}" Command="{Binding FL.Action.CmdToggleSidebar}" ToolTip="Toggle Sub Sidebar">
+                    <materialDesign:PackIcon Kind="{Binding FL.Config.SidebarPositionIcon}" />
                 </Button>
 
                 <!-- Toggle Fullscreen Button -->

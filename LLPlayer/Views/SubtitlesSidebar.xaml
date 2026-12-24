@@ -61,7 +61,7 @@
                         <Setter Property="ToolTipService.HorizontalOffset" Value="-10" />
 
                         <Style.Triggers>
-                            <DataTrigger Binding="{Binding DataContext.FL.Config.SidebarLeft, ElementName=SubtitleListBox}" Value="True">
+                            <DataTrigger Binding="{Binding DataContext.FL.Config.SidebarPosition, ElementName=SubtitleListBox}" Value="Left">
                                 <Setter Property="ToolTipService.Placement" Value="Right" />
                                 <Setter Property="ToolTipService.HorizontalOffset" Value="10" />
                             </DataTrigger>
@@ -182,11 +182,28 @@
                     ToolTip="Export subtitles as srt"
                     Content="{materialDesign:PackIcon Kind=FileExportOutline}" />
 
-            <!-- Sidebar Left Toggle -->
+            <!-- Sidebar position -->
             <Button Style="{StaticResource IconButton}"
-                    Command="{Binding CmdSwapSidebarPosition}"
-                    ToolTip="Swap sidebar position"
-                    Content="{materialDesign:PackIcon Kind=SwapHorizontal}" />
+                    Click="SidebarPositionButton_Click"
+                    ToolTip="Change sidebar position">
+                <materialDesign:PackIcon Kind="{Binding FL.Config.SidebarPositionIcon}" />
+                <Button.ContextMenu>
+                    <ContextMenu Placement="Bottom" MenuItem.Click="SidebarPositionMenu_Click">
+                        <MenuItem Header="Left" Tag="{x:Static Dock.Left}"
+                                  Icon="{materialDesign:PackIcon Kind=DockLeft}" />
+                        <MenuItem Header="Right" Tag="{x:Static Dock.Right}"
+                                  Icon="{materialDesign:PackIcon Kind=DockRight}" />
+                        <MenuItem Header="Top" Tag="{x:Static Dock.Top}"
+                                  Icon="{materialDesign:PackIcon Kind=DockTop}" />
+                        <MenuItem Header="Bottom" Tag="{x:Static Dock.Bottom}"
+                                  Icon="{materialDesign:PackIcon Kind=DockBottom}" />
+                        <Separator />
+                        <MenuItem Header="Close"
+                                  Icon="{materialDesign:PackIcon Kind=Close}"
+                                  Command="{Binding FL.Action.CmdToggleSidebar}" />
+                    </ContextMenu>
+                </Button.ContextMenu>
+            </Button>
 
             <!-- Subtitle Search -->
             <Button Style="{StaticResource IconButton}"

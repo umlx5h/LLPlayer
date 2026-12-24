@@ -4,6 +4,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:local="clr-namespace:LLPlayer.Controls.Settings"
+             xmlns:sys="clr-namespace:System;assembly=System.Runtime"
              xmlns:vm="clr-namespace:LLPlayer.ViewModels"
              xmlns:helpers="clr-namespace:LLPlayer.Extensions"
              xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
@@ -13,6 +14,14 @@
              d:Foreground="White"
              d:Background="Black"
              d:DesignHeight="450" d:DesignWidth="800">
+
+    <UserControl.Resources>
+        <ObjectDataProvider x:Key="DockEnum" MethodName="GetValues" ObjectType="{x:Type sys:Enum}">
+            <ObjectDataProvider.MethodParameters>
+                <x:Type TypeName="Dock"/>
+            </ObjectDataProvider.MethodParameters>
+        </ObjectDataProvider>
+    </UserControl.Resources>
 
     <ScrollViewer>
         <StackPanel>
@@ -573,6 +582,16 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock
                             Width="180"
+                            Text="Sidebar Position" />
+                        <ComboBox
+                            Width="100"
+                            ItemsSource="{Binding Source={StaticResource DockEnum}}"
+                            SelectedItem="{Binding FL.Config.SidebarPosition}" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock
+                            Width="180"
                             Text="Sidebar Width" />
                         <TextBox
                             Width="100"
@@ -583,9 +602,11 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock
                             Width="180"
-                            Text="Sidebar Left" />
-                        <ToggleButton
-                            IsChecked="{Binding FL.Config.SidebarLeft}" />
+                            Text="Sidebar Height" />
+                        <TextBox
+                            Width="100"
+                            Text="{Binding FL.Config.SidebarHeight}"
+                            helpers:TextBoxHelper.OnlyNumeric="Uint"/>
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal">
