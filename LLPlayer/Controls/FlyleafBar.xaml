@@ -233,6 +233,7 @@ Right Click: Open Context Menu</ToolTip>
                                 <MenuItem Header="Open prev" Command="{Binding FL.Action.CmdOpenPrevFile}" />
                                 <MenuItem Header="Open path" Command="{Binding FL.Action.CmdOpenCurrentPath}" />
                                 <MenuItem Header="Copy path" Command="{Binding FL.Player.Commands.CopyToClipboard}" />
+                                <MenuItem Header="Copy name" Command="{Binding FL.Action.CmdCopyName}" />
                             </ContextMenu>
                         </TextBlock.ContextMenu>
                     </TextBlock>

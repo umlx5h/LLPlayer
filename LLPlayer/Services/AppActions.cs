@@ -193,6 +193,37 @@ public class AppActions
         });
     });
 
+    public DelegateCommand CmdCopyName => field ??= new(() =>
+    {
+        var item = _player.Playlist.Selected;
+        if (item == null)
+            return;
+
+        string? name = item.Title;
+        if (Uri.TryCreate(item.DirectUrl, UriKind.Absolute, out var uri))
+        {
+            if (uri.IsFile)
+                name = Path.GetFileNameWithoutExtension(uri.LocalPath);
+        }
+        else if (_player.Playlist.InputType != FlyleafLib.InputType.Web)
+        {
+            name = Path.GetFileNameWithoutExtension(item.DirectUrl);
+        }
+
+        if (string.IsNullOrEmpty(name))
+            return;
+
+        try
+        {
+            WindowsClipboard.SetText(name);
+            _player.OSDMessage = $"Copy {name}";
+        }
+        catch (Exception)
+        {
+            _player.OSDMessage = "Failed to copy media name";
+        }
+    });
+
     public DelegateCommand CmdSubsPositionUp => field ??= new(() =>
     {
         SubsPositionUpActionInternal(true);
