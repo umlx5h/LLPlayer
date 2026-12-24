@@ -17,6 +17,7 @@ public partial class SubtitlesSidebar : UserControl
         Loaded += (sender, args) =>
         {
             VM.RequestScrollToTop += OnRequestScrollToTop;
+            ScrollToCurrentSubtitle();
         };
 
         Unloaded += (sender, args) =>
@@ -32,6 +33,11 @@ public partial class SubtitlesSidebar : UserControl
     /// <param name="sender"></param>
     /// <param name="e"></param>
     private void SubtitleListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        ScrollToCurrentSubtitle();
+    }
+
+    private void ScrollToCurrentSubtitle()
     {
         if (IsLoaded && SubtitleListBox.SelectedItem != null)
         {
