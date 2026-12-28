@@ -43,6 +43,7 @@ runs:
           "$pub\runtimes\noavx\win-x86"
           "$pub\runtimes\openvino\linux-x64"
           "$pub\runtimes\vulkan\linux-x64"
+          "$pub\runtimes\vulkan\linux-arm64"
           "$pub\runtimes\win-arm64"
           "$pub\runtimes\win-x86"
         )

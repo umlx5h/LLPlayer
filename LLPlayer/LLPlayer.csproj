@@ -23,11 +23,11 @@
     <PackageReference Include="MaterialDesignThemes" Version="5.4.1-ci1521" />
     <PackageReference Include="Prism.DryIoc" Version="9.0.537" />
     <PackageReference Include="Squid-Box.SevenZipSharp.Lite" Version="1.6.2.24" />
-    <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
-    <PackageReference Include="Whisper.net.Runtime.Cuda.Windows" Version="1.9.1" />
-    <PackageReference Include="Whisper.net.Runtime.NoAvx" Version="1.9.1" />
-    <PackageReference Include="Whisper.net.Runtime.OpenVino" Version="1.9.1" />
-    <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.1" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime.Cuda.Windows" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime.NoAvx" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime.OpenVino" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.6" />
   </ItemGroup>
 
   <ItemGroup>

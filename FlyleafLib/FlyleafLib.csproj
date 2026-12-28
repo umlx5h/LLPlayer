@@ -47,7 +47,7 @@
     <PackageReference Include="Vortice.Mathematics" Version="2.1.1" />
     <PackageReference Include="Vortice.MediaFoundation" Version="3.8.3" />
     <PackageReference Include="Vortice.XAudio2" Version="3.8.3" />
-    <PackageReference Include="Whisper.net" Version="1.9.1" />
+    <PackageReference Include="Whisper.net" Version="1.9.6" />
   </ItemGroup>
 
 </Project>
