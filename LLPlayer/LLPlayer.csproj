@@ -66,4 +66,16 @@
     </None>
   </ItemGroup>
 
+  <!-- Native DLLs supplied as content can be dropped by the .NET 11 single-file bundler (NETSDK1236).
+       https://github.com/dotnet/sdk/issues/56308 -->
+  <Target Name="KeepNativeLibrariesExternal" BeforeTargets="_ComputeFilesToBundle"
+          Condition="'$(PublishSingleFile)' == 'true'">
+    <ItemGroup>
+      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)"
+          Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '^(runtimes|x64|x86|lib)[\\/].*\.dll$'))">
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+
 </Project>
