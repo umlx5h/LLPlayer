@@ -188,19 +188,39 @@ public class SubtitlesASR
 
             _cts = new CancellationTokenSource();
             using AudioReader reader = new(_config, subIndex);
-            reader.Open(url, streamIndex, type, _cts.Token);
-
-            if (_cts.Token.IsCancellationRequested)
+            var token = _cts.Token;
+            var engine = _config.Subtitles.ASREngine;
+            int subtitleCount = 0;
+            long started = Stopwatch.GetTimestamp();
+            bool completed = false;
+            try
             {
-                return true;
+                reader.Open(url, streamIndex, type, token);
+                if (token.IsCancellationRequested)
+                    return true;
+
+                reader.ReadAll(curTime, AddSubtitle, token);
+                completed = true;
+            }
+            finally
+            {
+                if (CanDebug)
+                {
+                    var elapsed = Stopwatch.GetElapsedTime(started);
+                    string status = token.IsCancellationRequested ? "canceled" : completed ? "completed" : "failed";
+                    Log.Debug($"Subtitle generation {status} (engine: {engine}, subtitles: {subtitleCount}, elapsed: {elapsed})");
+                }
             }
 
-            reader.ReadAll(curTime, data =>
+            void AddSubtitle(SubtitleASRData data)
             {
-                if (_cts.Token.IsCancellationRequested)
+                if (token.IsCancellationRequested)
                 {
                     return;
                 }
+
+                if (++subtitleCount == 1 && CanDebug)
+                    Log.Debug($"First subtitle generated (engine: {engine}, elapsed: {Stopwatch.GetElapsedTime(started)})");
 
                 lock (_lockerSubs)
                 {
@@ -238,9 +258,9 @@ public class SubtitlesASR
                         }
                     }
                 }
-            }, _cts.Token);
+            }
 
-            if (!_cts.Token.IsCancellationRequested)
+            if (!token.IsCancellationRequested)
             {
                 // TODO: L: Notify, express completion in some way
                 Utils.PlayCompletionSound();
@@ -469,6 +489,7 @@ public class AudioReader : IDisposable
                     //    chunk.Stream.Position = 0;
                     //}
 
+                    long recognitionStarted = Stopwatch.GetTimestamp();
                     await foreach (ASRSegment data in asrService.TranscribeAsync(chunk, token))
                     {
                         TimeSpan start = chunk.Start.Add(data.Start);
@@ -502,6 +523,8 @@ public class AudioReader : IDisposable
 
                         addSub(subData);
                     }
+                    if (CanDebug) Log.Debug(
+                        $"Chunk transcription completed (chunkNo: {chunk.ChunkNumber}, elapsed: {Stopwatch.GetElapsedTime(recognitionStarted)})");
                 }
                 finally
                 {
