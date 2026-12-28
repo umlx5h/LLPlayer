@@ -36,6 +36,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- https://huggingface.co/ggml-org/whisper-vad (Silero VAD, MIT) -->
+    <Content Include="Assets\license.silero-vad.txt" Condition="Exists('Assets\license.silero-vad.txt')"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Assets\ggml-silero-*.bin"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\completion.mp3">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

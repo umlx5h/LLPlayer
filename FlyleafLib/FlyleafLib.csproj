@@ -35,6 +35,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="FlyleafLibTests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="CliWrap" Version="3.10.2" />
     <PackageReference Include="DeepL.net" Version="1.21.0" />
     <PackageReference Include="Flyleaf.FFmpeg.ABI" Version="9.0.0" />

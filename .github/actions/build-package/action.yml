@@ -105,6 +105,22 @@ runs:
         Invoke-WebRequest -Uri "$url" -OutFile "$archive"
         Expand-Archive -LiteralPath "$archive" -DestinationPath "$outDir" -Force
 
+    - name: Download and verify Silero VAD model
+      shell: pwsh
+      run: |
+        dotnet run --project "${{ github.action_path }}\DownloadVad.csproj" -- "${{ runner.temp }}\publish\Assets"
+
+    - name: Download and verify Silero VAD license
+      shell: pwsh
+      run: |
+        $url = "https://raw.githubusercontent.com/snakers4/silero-vad/v6.2/LICENSE"
+        $license = "${{ runner.temp }}\publish\Assets\license.silero-vad.txt"
+        Invoke-WebRequest -Uri $url -OutFile $license -MaximumRetryCount 3 -RetryIntervalSec 5
+        $hash = (Get-FileHash -LiteralPath $license -Algorithm SHA256).Hash
+        if ($hash -ne "2E63E9A38B6E8FC0C7BC37CE174CACA1862870856C6DAF5697CFB785E925520B") {
+          throw "Unexpected SHA-256 for Silero VAD license ($hash)"
+        }
+
     - name: Archive with 7-Zip
       id: archive
       shell: pwsh

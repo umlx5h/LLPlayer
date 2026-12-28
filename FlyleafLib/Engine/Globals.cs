@@ -112,7 +112,7 @@ public enum SubASREngineType
 {
     [Description("whisper.cpp")]
     WhisperCpp,
-    [Description("faster-whisper (Recommended)")]
+    [Description("faster-whisper")]
     FasterWhisper
 }
 public enum UIRefreshType
