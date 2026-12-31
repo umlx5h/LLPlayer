@@ -74,7 +74,8 @@
 
             <TextBox
                 Grid.Row="1"
-                Text="{Binding Message, Mode=OneWay}"
+                Text="{Binding Message, Mode=OneWay, Converter={StaticResource PlaybackErrorConv}, ConverterParameter=operation}"
+                ToolTip="{Binding Message, Mode=OneWay}"
                 FontSize="16"
                 IsReadOnly="True"
                 TextWrapping="Wrap"

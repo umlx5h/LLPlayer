@@ -190,10 +190,10 @@ public partial class SelectableSubtitleText : UserControl
 
     // SelectableTextBox uses char.IsPunctuation(), so use a regular expression for it.
     // TODO: L: Sharing the code with TextBox
-    [GeneratedRegex(@"((?:[^\P{P}'-]+|\s))")]
+    [GeneratedRegex(@"((?:[a-zA-Z]\.){2,}|(?:[^\P{P}'’‘‐‑-]+|\s))")]
     private static partial Regex WordSplitReg { get; }
 
-    [GeneratedRegex(@"^(?:[^\P{P}'-]+|\s)$")]
+    [GeneratedRegex(@"^(?:[^\P{P}'’‘‐‑-]+|\s)$")]
     private static partial Regex WordSplitFullReg { get; }
 
     [GeneratedRegex(@"((?:[^\P{P}'-]+|\s|[\p{IsCJKUnifiedIdeographs}\p{IsCJKUnifiedIdeographsExtensionA}]))")]

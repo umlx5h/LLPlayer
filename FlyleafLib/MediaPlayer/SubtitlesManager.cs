@@ -188,6 +188,15 @@ public class SubManager : INotifyPropertyChanged
         }
     }
 
+    public SubtitleData[] Snapshot()
+    {
+        lock (_subsLocker)
+        {
+            // 复制字幕快照，避免长视频整理期间与识别任务并发枚举。
+            return Subs.Select(sub => sub.Clone()).ToArray();
+        }
+    }
+
     public void Add(SubtitleData sub)
     {
         lock (_subsLocker)
@@ -858,15 +867,27 @@ public class SubtitleBitmapData : IDisposable
     }
 
     public unsafe (byte[] data, AVSubtitleRect rect) SubToBitmap(bool isGrey)
-    {
-        if (_isDisposed)
-            throw new InvalidOperationException("already disposed");
+        => ReadBitmap(isGrey, true)!.Value;
 
+    public bool TrySubToBitmap(bool isGrey, out (byte[] data, AVSubtitleRect rect) bitmap)
+    {
+        var result = ReadBitmap(isGrey, false);
+        bitmap = result.GetValueOrDefault();
+        return result.HasValue;
+    }
+
+    private unsafe (byte[] data, AVSubtitleRect rect)? ReadBitmap(bool isGrey, bool throwIfUnavailable)
+    {
+        _rwLock.EnterReadLock();
         try
         {
-            // Prevent from disposing
-            _rwLock.EnterReadLock();
-
+            // 状态和原生指针必须在同一读锁内检查，防止清理后继续读取。
+            if (!throwIfUnavailable && (_isDisposed || Sub.num_rects == 0 || Sub.rects == null || Sub.rects[0] == null))
+                return null;
+            if (_isDisposed)
+                throw new ObjectDisposedException(nameof(SubtitleBitmapData));
+            if (Sub.num_rects == 0 || Sub.rects == null || Sub.rects[0] == null)
+                throw new InvalidOperationException("Subtitle bitmap has no rectangle");
             AVSubtitleRect rect = *Sub.rects[0];
             byte[] data = SubtitlesDecoder.ConvertBitmapSub(Sub, isGrey);
 
@@ -880,28 +901,24 @@ public class SubtitleBitmapData : IDisposable
 
     public void Dispose()
     {
-        if (_isDisposed)
-            return;
-
         _rwLock.EnterWriteLock();
-
-        if (Sub.num_rects > 0)
+        try
         {
-            unsafe
+            if (_isDisposed)
+                return;
+            if (Sub.num_rects > 0)
             {
-                fixed (AVSubtitle* subPtr = &Sub)
+                unsafe
                 {
-                    avsubtitle_free(subPtr);
+                    fixed (AVSubtitle* subPtr = &Sub)
+                        avsubtitle_free(subPtr);
                 }
             }
+            Sub = default;
+            _isDisposed = true;
+            GC.SuppressFinalize(this);
         }
-
-        _isDisposed = true;
-        _rwLock.ExitWriteLock();
-
-#if DEBUG
-        GC.SuppressFinalize(this);
-#endif
+        finally { _rwLock.ExitWriteLock(); }
     }
 
 #if DEBUG

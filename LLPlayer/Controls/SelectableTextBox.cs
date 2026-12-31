@@ -1,6 +1,7 @@
 ﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Text.RegularExpressions;
 using FlyleafLib;
 
 namespace LLPlayer.Controls;
@@ -38,6 +39,8 @@ public class SelectableTextBox : TextBox
         add => AddHandler(WordClickedEvent, value);
         remove => RemoveHandler(WordClickedEvent, value);
     }
+
+    public event EventHandler? NonWordClicked;
 
     private bool _isDragging;
     private int _dragStartIndex = -1;
@@ -90,7 +93,11 @@ public class SelectableTextBox : TextBox
             if (_dragStartIndex == _dragEndIndex)
             {
                 // Click
-                HandleClick(_mouseDownPosition, MouseClick.Left);
+                int index = GetCharacterIndexFromPoint(_mouseDownPosition, false);
+                if (index < 0 || index >= Text.Length || (IsWordSeparator(Text[index]) && FindAbbreviation(index) == null))
+                    NonWordClicked?.Invoke(this, EventArgs.Empty);
+                else
+                    HandleClick(_mouseDownPosition, MouseClick.Left);
             }
             else
             {
@@ -149,8 +156,10 @@ public class SelectableTextBox : TextBox
             return;
         }
 
-        int start = FindWordStart(charIndex);
-        int end = FindWordEnd(charIndex);
+        // 识别 U.S.A. 一类缩写，点号不应触发空白跳转。
+        var abbreviation = FindAbbreviation(charIndex);
+        int start = abbreviation?.Index ?? FindWordStart(charIndex);
+        int end = abbreviation is null ? FindWordEnd(charIndex) : abbreviation.Index + abbreviation.Length;
 
         // get word
         string word = Text.Substring(start, end - start).Trim();
@@ -234,7 +243,10 @@ public class SelectableTextBox : TextBox
         return index;
     }
 
-    private static readonly HashSet<char> ExcludedSeparators = ['\'', '-'];
+    private static readonly HashSet<char> ExcludedSeparators = ['\'', '’', '‘', '-', '‐', '‑'];
+
+    private Match? FindAbbreviation(int index) => Regex.Matches(Text, @"(?:[a-zA-Z]\.){2,}")
+        .Cast<Match>().FirstOrDefault(match => index >= match.Index && index < match.Index + match.Length);
 
     private static bool IsWordSeparator(char c)
     {

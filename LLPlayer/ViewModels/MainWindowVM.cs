@@ -141,6 +141,15 @@ public class MainWindowVM : Bindable
         {
             if (!args.Success || args.IsSubtitles)
             {
+                if (!args.IsSubtitles && FlyleafLib.Plugins.YouTubeVerification.TryGetUrl(args.Error, out string verificationUrl))
+                {
+                    Utils.UI(() =>
+                    {
+                        // 过期的解析失败不应打断用户新打开的视频。
+                        if (FL.Player.Playlist.Url == verificationUrl)
+                            YouTubeVerificationService.Show(FL, verificationUrl);
+                    });
+                }
                 if (!args.IsSubtitles)
                     FL.Player.Renderer?.ClearScreen(true);
 

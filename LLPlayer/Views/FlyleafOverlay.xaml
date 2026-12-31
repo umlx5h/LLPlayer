@@ -107,7 +107,9 @@
                 Visibility="{Binding FL.Player.IsOpening, Converter={StaticResource BooleanToVisibilityConv}}" />
 
             <!--Error Message-->
-            <TextBox VerticalAlignment="Center" HorizontalAlignment="Center" Margin="10" d:Text="Error Message" FontSize="16" IsReadOnly="True" BorderThickness="0" Text="{Binding FL.Player.LastError}" Foreground="{DynamicResource MaterialDesign.Brush.Primary}" TextWrapping="Wrap">
+            <TextBox VerticalAlignment="Center" HorizontalAlignment="Center" Margin="10" d:Text="Error Message" FontSize="16" IsReadOnly="True" BorderThickness="0"
+                     Text="{Binding FL.Player.LastError, Converter={StaticResource PlaybackErrorConv}}" ToolTip="{Binding FL.Player.LastError}"
+                     Foreground="{DynamicResource MaterialDesign.Brush.Primary}" TextWrapping="Wrap">
                 <TextBox.Background>
                     <SolidColorBrush Color="{Binding FL.PlayerConfig.Video.BackColor}" Opacity="0.15" />
                 </TextBox.Background>

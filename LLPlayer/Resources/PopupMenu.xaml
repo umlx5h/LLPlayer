@@ -241,6 +241,14 @@ AncestorType={x:Type MenuItem}}}">
                   IsCheckable="True"
                   IsChecked="{Binding FL.Player.Subtitles[0].EnabledASR, Mode=OneWay}" />
 
+        <MenuItem Header="Pause / Resume ASR"
+                  Command="{Binding FL.Player.Commands.ToggleASRPause}"
+                  IsCheckable="True"
+                  IsChecked="{Binding FL.Player.SubtitlesASR.RunControl.IsPaused, Mode=OneWay}"
+                  IsEnabled="{Binding FL.Player.SubtitlesASR.RunControl.IsActive}"
+                  Visibility="{Binding FL.Player.SubtitlesASR.RunControl.IsActive, Converter={StaticResource BooleanToVisibilityConv}, TargetNullValue=Collapsed}"
+                  ToolTip="Pause or resume speech recognition while keeping generated subtitles." />
+
         <MenuItem Header="Off"
                   Command="{Binding FL.Player.Commands.SubtitlesOff}"
                   CommandParameter="0"/>
@@ -274,6 +282,14 @@ AncestorType={x:Type MenuItem}}}">
                   ToolTip="If you run it again when it is already enabled, subtitles will be regenerated from the playback position."
                   IsCheckable="True"
                   IsChecked="{Binding FL.Player.Subtitles[1].EnabledASR, Mode=OneWay}" />
+
+        <MenuItem Header="Pause / Resume ASR"
+                  Command="{Binding FL.Player.Commands.ToggleASRPause}"
+                  IsCheckable="True"
+                  IsChecked="{Binding FL.Player.SubtitlesASR.RunControl.IsPaused, Mode=OneWay}"
+                  IsEnabled="{Binding FL.Player.SubtitlesASR.RunControl.IsActive}"
+                  Visibility="{Binding FL.Player.SubtitlesASR.RunControl.IsActive, Converter={StaticResource BooleanToVisibilityConv}, TargetNullValue=Collapsed}"
+                  ToolTip="Pause or resume speech recognition while keeping generated subtitles." />
 
         <MenuItem Header="Off"
                   Command="{Binding FL.Player.Commands.SubtitlesOff}"

@@ -1,0 +1,32 @@
+<Window x:Class="LLPlayer.Views.YouTubeVerificationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="YouTube verification" Width="1020" Height="740" MinWidth="720" MinHeight="520"
+        WindowStartupLocation="CenterOwner" Background="#444444"
+        Foreground="{DynamicResource MaterialDesignBody}" Style="{DynamicResource MaterialDesignWindow}">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock Text="Complete verification or sign in yourself below. Only this window's YouTube session will be used when you choose to retry."
+                   TextWrapping="Wrap" Margin="0 0 0 10"/>
+        <DockPanel Grid.Row="1" Margin="0 0 0 8">
+            <Button DockPanel.Dock="Right" Content="Open page" Click="OpenPage_Click" Padding="12 5" Margin="8 0 0 0"/>
+            <TextBox x:Name="VideoUrl" ToolTip="YouTube video URL" VerticalContentAlignment="Center"/>
+        </DockPanel>
+        <TextBlock x:Name="Status" Grid.Row="2" Text="Preparing verification window..." TextWrapping="Wrap" Margin="0 0 0 8"/>
+        <Border Grid.Row="3" BorderBrush="#66888888" BorderThickness="1">
+            <Grid x:Name="BrowserHost"/>
+        </Border>
+        <WrapPanel Grid.Row="4" HorizontalAlignment="Right" Margin="0 12 0 0">
+            <Button x:Name="ReloadButton" Content="Reload" Click="Reload_Click" IsEnabled="False" Margin="0 0 8 0" Padding="12 5"/>
+            <Button x:Name="ClearButton" Content="Clear sign-in" Click="Clear_Click" IsEnabled="False" Margin="0 0 8 0" Padding="12 5"/>
+            <Button x:Name="RetryButton" Content="Use this session and retry" Click="Retry_Click" IsEnabled="False" Margin="0 0 8 0" Padding="12 5"/>
+            <Button Content="Close" Click="Close_Click" Padding="12 5"/>
+        </WrapPanel>
+    </Grid>
+</Window>

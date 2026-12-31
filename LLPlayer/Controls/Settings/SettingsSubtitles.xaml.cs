@@ -29,6 +29,9 @@ public class SettingsSubtitlesVM : Bindable
         FL = fl;
         Languages = TranslateLanguage.Langs.Values.ToList();
 
+        PreferredPrimaryLanguage = Languages.FirstOrDefault(l => l.ISO6391 == FL.PlayerConfig.Subtitles.PreferredPrimaryLanguage?.ISO6391);
+        PreferredSecondaryLanguage = Languages.FirstOrDefault(l => l.ISO6391 == FL.PlayerConfig.Subtitles.PreferredSecondaryLanguage?.ISO6391);
+
         if (FL.PlayerConfig.Subtitles.LanguageFallbackPrimary != null)
         {
             SelectedPrimaryLanguage = Languages.FirstOrDefault(l => l.ISO6391 == FL.PlayerConfig.Subtitles.LanguageFallbackPrimary.ISO6391);
@@ -41,6 +44,30 @@ public class SettingsSubtitlesVM : Bindable
     }
 
     public List<TranslateLanguage> Languages { get; set; }
+
+    public TranslateLanguage? PreferredPrimaryLanguage
+    {
+        get;
+        set
+        {
+            if (Set(ref field, value))
+            {
+                FL.PlayerConfig.Subtitles.PreferredPrimaryLanguage = value == null ? null : Language.Get(value.ISO6391);
+            }
+        }
+    }
+
+    public TranslateLanguage? PreferredSecondaryLanguage
+    {
+        get;
+        set
+        {
+            if (Set(ref field, value))
+            {
+                FL.PlayerConfig.Subtitles.PreferredSecondaryLanguage = value == null ? null : Language.Get(value.ISO6391);
+            }
+        }
+    }
 
     public TranslateLanguage? SelectedPrimaryLanguage
     {

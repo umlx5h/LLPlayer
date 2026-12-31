@@ -17,10 +17,13 @@ public partial class PopupMenu : ResourceDictionary
         bool canPaste = !string.IsNullOrEmpty(Clipboard.GetText());
         MenuPasteUrl.IsEnabled = canPaste;
 
-        // Don't hide the seek bar while displaying the context menu
-        if (sender is ContextMenu menu && menu.DataContext is FlyleafOverlayVM vm)
+        if (sender is ContextMenu menu)
         {
-            vm.FL.Player.Activity.IsEnabled = false;
+            // 显示右键菜单时保持进度栏可见。
+            if (menu.DataContext is FlyleafOverlayVM vm)
+            {
+                vm.FL.Player.Activity.IsEnabled = false;
+            }
         }
     }
 

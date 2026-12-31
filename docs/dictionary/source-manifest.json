@@ -1,0 +1,37 @@
+{
+  "repository": "https://github.com/skywind3000/ECDICT",
+  "commit": "39cfb9672c0906b63569e0453c2e6abfb9ab182a",
+  "license": "MIT; lemma.en.txt additionally carries its own research/educational use notice",
+  "files": [
+    {
+      "name": "stardict.7z",
+      "url": "https://raw.githubusercontent.com/skywind3000/ECDICT/39cfb9672c0906b63569e0453c2e6abfb9ab182a/stardict.7z",
+      "bytes": 51577449,
+      "sha256": "f370a0ecb58ada758d9dfe739db1667fd4ed87ed3055a4a7cb6c7054ecdf83d6"
+    },
+    {
+      "name": "stardict.py",
+      "url": "https://raw.githubusercontent.com/skywind3000/ECDICT/39cfb9672c0906b63569e0453c2e6abfb9ab182a/stardict.py",
+      "bytes": 62361,
+      "sha256": "bf37d68827eb665fa8d46a0eff793daef9a116d7b8db4d372deb5e168cf6aeae"
+    },
+    {
+      "name": "lemma.en.txt",
+      "url": "https://raw.githubusercontent.com/skywind3000/ECDICT/39cfb9672c0906b63569e0453c2e6abfb9ab182a/lemma.en.txt",
+      "bytes": 2318694,
+      "sha256": "e255b097404e3e0052060e2ddf6e15a1414f577071d63d51d2ca0ce9dacee0fc"
+    },
+    {
+      "name": "LICENSE",
+      "url": "https://raw.githubusercontent.com/skywind3000/ECDICT/39cfb9672c0906b63569e0453c2e6abfb9ab182a/LICENSE",
+      "bytes": 1063,
+      "sha256": "f8552dd246f61a4e064569eae6194a01c6b3d63b03bf27c6ca863593c549ed0f"
+    },
+    {
+      "name": "README.md",
+      "url": "https://raw.githubusercontent.com/skywind3000/ECDICT/39cfb9672c0906b63569e0453c2e6abfb9ab182a/README.md",
+      "bytes": 18414,
+      "sha256": "0c3f95fc7e15f7eccf65feedb58ba3ebace1fe7b7cbdd1af60c9ace4cef9094b"
+    }
+  ]
+}

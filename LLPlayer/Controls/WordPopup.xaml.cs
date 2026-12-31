@@ -18,8 +18,10 @@ namespace LLPlayer.Controls;
 public partial class WordPopup : UserControl, INotifyPropertyChanged
 {
     public FlyleafManager FL { get; }
-    private ITranslateService? _translateService;
-    private readonly TranslateServiceFactory _translateServiceFactory;
+    private readonly WordTranslationSession _translations;
+    private readonly DictionaryService? _dictionary;
+    private ITranslateSettings? _observedTranslateSettings;
+    private TranslateChatConfig? _observedChatConfig;
     private PDICSender? _pdicSender;
     private readonly Lock _locker = new();
 
@@ -27,21 +29,25 @@ public partial class WordPopup : UserControl, INotifyPropertyChanged
     private string _clickedText = string.Empty;
 
     private CancellationTokenSource? _cts;
-    private readonly Dictionary<string, string> _translateCache = new();
+    private long _popupVersion;
     private string? _lastSearchActionUrl;
 
-    public WordPopup()
+    public WordPopup() : this(((App)Application.Current).Container.Resolve<FlyleafManager>(), null, new DictionaryService()) { }
+
+    internal WordPopup(FlyleafManager manager, WordTranslationSession? translations = null, DictionaryService? dictionary = null)
     {
         InitializeComponent();
 
-        FL = ((App)Application.Current).Container.Resolve<FlyleafManager>();
+        FL = manager;
+        _dictionary = dictionary;
 
         FL.Player.PropertyChanged += Player_OnPropertyChanged;
 
-        _translateServiceFactory = new TranslateServiceFactory(FL.PlayerConfig.Subtitles);
+        var factory = new TranslateServiceFactory(FL.PlayerConfig.Subtitles);
+        _translations = translations ?? new WordTranslationSession(type => factory.GetService(type, true));
 
         FL.PlayerConfig.Subtitles.PropertyChanged += SubtitlesOnPropertyChanged;
-        FL.PlayerConfig.Subtitles.TranslateChatConfig.PropertyChanged += ChatConfigOnPropertyChanged;
+        ObserveTranslationSettings();
         FL.Player.SubtitlesManager[0].PropertyChanged += SubManagerOnPropertyChanged;
         FL.Player.SubtitlesManager[1].PropertyChanged += SubManagerOnPropertyChanged;
         FL.Config.Subs.PropertyChanged += SubsOnPropertyChanged;
@@ -69,8 +75,14 @@ public partial class WordPopup : UserControl, INotifyPropertyChanged
         switch (e.PropertyName)
         {
             case nameof(Config.SubtitlesConfig.TranslateWordServiceType):
+            case nameof(Config.SubtitlesConfig.TranslateServiceSettings):
+            case nameof(Config.SubtitlesConfig.TranslateChatConfig):
+                ObserveTranslationSettings();
+                Clear();
+                break;
             case nameof(Config.SubtitlesConfig.TranslateTargetLanguage):
             case nameof(Config.SubtitlesConfig.LanguageFallbackPrimary):
+            case nameof(Config.SubtitlesConfig.LanguageFallbackSecondary):
                 // Apply translating settings changes
                 Clear();
                 break;
@@ -81,6 +93,27 @@ public partial class WordPopup : UserControl, INotifyPropertyChanged
     {
         // Apply translating settings changes
         Clear();
+    }
+
+    private bool ObserveTranslationSettings()
+    {
+        var config = FL.PlayerConfig.Subtitles;
+        config.TranslateServiceSettings.TryGetValue(config.TranslateWordServiceType, out var settings);
+        bool changed = !ReferenceEquals(settings, _observedTranslateSettings) ||
+                       !ReferenceEquals(config.TranslateChatConfig, _observedChatConfig);
+        if (!changed)
+            return false;
+        // 服务配置也属于缓存上下文，修改端点/区域/提示词后旧请求必须失效。
+        if (_observedTranslateSettings != null)
+            _observedTranslateSettings.PropertyChanged -= ChatConfigOnPropertyChanged;
+        if (_observedChatConfig != null)
+            _observedChatConfig.PropertyChanged -= ChatConfigOnPropertyChanged;
+        _observedTranslateSettings = settings;
+        _observedChatConfig = config.TranslateChatConfig;
+        if (_observedTranslateSettings != null)
+            _observedTranslateSettings.PropertyChanged += ChatConfigOnPropertyChanged;
+        _observedChatConfig.PropertyChanged += ChatConfigOnPropertyChanged;
+        return true;
     }
 
     private void SubManagerOnPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -103,10 +136,22 @@ public partial class WordPopup : UserControl, INotifyPropertyChanged
 
     private void Clear()
     {
-        _translateService?.Dispose();
-        _translateService = null;
-        // clear cache
-        _translateCache.Clear();
+        long version;
+        lock (_locker)
+        {
+            version = ++_popupVersion;
+            _cts?.Cancel();
+            _cts = null;
+            _translations.Clear();
+        }
+        // 语言通知可能来自工作线程；只允许当前代次更新弹窗。
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (Volatile.Read(ref _popupVersion) != version)
+                return;
+            IsLoading = false;
+            IsOpen = false;
+        });
     }
 
     private void InitializeContextMenu()
@@ -201,38 +246,21 @@ public partial class WordPopup : UserControl, INotifyPropertyChanged
             return text;
         }
 
-        string lower = text.ToLower();
-        if (_translateCache.TryGetValue(lower, out var cache))
-        {
-            return cache;
-        }
-
-        if (_translateService == null)
-        {
-            try
-            {
-                var service = _translateServiceFactory.GetService(FL.PlayerConfig.Subtitles.TranslateWordServiceType, true);
-                service.Initialize(srcLang, targetLang);
-                _translateService = service;
-            }
-            catch (TranslationConfigException ex)
-            {
-                Clear();
-                ErrorDialogHelper.ShowKnownErrorPopup(ex.Message, KnownErrorType.Configuration);
-
-                return text;
-            }
-        }
-
         try
         {
-            string result = await _translateService.TranslateAsync(text, token);
-            _translateCache.TryAdd(lower, result);
-
-            return result;
+            return await _translations.TranslateAsync(text, srcLang, targetLang,
+                FL.PlayerConfig.Subtitles.TranslateWordServiceType, token);
+        }
+        catch (TranslationConfigException ex)
+        {
+            token.ThrowIfCancellationRequested();
+            Clear();
+            ErrorDialogHelper.ShowKnownErrorPopup(ex.Message, KnownErrorType.Configuration);
+            return text;
         }
         catch (TranslationException ex)
         {
+            token.ThrowIfCancellationRequested();
             ErrorDialogHelper.ShowUnknownErrorPopup(ex.Message, UnknownErrorType.Translation, ex);
 
             return text;
@@ -244,7 +272,7 @@ public partial class WordPopup : UserControl, INotifyPropertyChanged
         _clickedWords = e.Words;
         _clickedText = e.Text;
 
-        if (FL.Player.Status == Status.Playing)
+        if (FL.Player.Status == Status.Playing && !UseDictionary(e))
         {
             FL.Player.Pause();
         }
@@ -272,8 +300,14 @@ public partial class WordPopup : UserControl, INotifyPropertyChanged
         }
     }
 
+    private bool UseDictionary(WordClickedEventArgs e) => _dictionary != null && e.Mouse == MouseClick.Left && e.IsWord && !e.IsTranslated &&
+        FL.Config.Subs.WordClickActionMethod == WordClickAction.Translation &&
+        (FL.Player.SubtitlesManager[e.SubIndex].Language?.ISO6391 is "en" or null) && DictionaryService.TryNormalize(e.Words, out _);
+
     private async Task Popup(WordClickedEventArgs e)
     {
+        if (ObserveTranslationSettings())
+            Clear();
         if (FL.Config.Subs.WordCopyOnSelected)
         {
             CopyToClipboard(e.Words);
@@ -294,14 +328,16 @@ public partial class WordPopup : UserControl, INotifyPropertyChanged
             return;
         }
 
-        if (_cts != null)
+        using var cts = new CancellationTokenSource();
+        long version;
+        lock (_locker)
         {
-            // Canceled if running ahead
-            _cts.Cancel();
-            _cts.Dispose();
+            _cts?.Cancel();
+            _cts = cts;
+            version = ++_popupVersion;
         }
 
-        _cts = new CancellationTokenSource();
+        bool IsCurrent() => !cts.IsCancellationRequested && Volatile.Read(ref _popupVersion) == version;
 
         string source = e.Words;
 
@@ -332,20 +368,35 @@ public partial class WordPopup : UserControl, INotifyPropertyChanged
 
         IsOpen = true;
 
-        await UpdatePosition();
-
         try
         {
-            string result = await TranslateWithCache(source, e, _cts.Token);
-            TranslationText.Text = result;
-            IsLoading = false;
+            await UpdatePosition();
+            if (!IsCurrent())
+                return;
+            string result = UseDictionary(e)
+                ? await _dictionary!.LookupAsync(source, cts.Token)
+                : await TranslateWithCache(source, e, cts.Token);
+            lock (_locker)
+            {
+                if (!IsCurrent())
+                    return;
+                TranslationText.Text = result;
+                IsLoading = false;
+            }
+            await UpdatePosition();
         }
         catch (OperationCanceledException)
         {
             return;
         }
-
-        await UpdatePosition();
+        finally
+        {
+            lock (_locker)
+            {
+                if (ReferenceEquals(_cts, cts))
+                    _cts = null;
+            }
+        }
 
         return;
 
@@ -354,11 +405,20 @@ public partial class WordPopup : UserControl, INotifyPropertyChanged
             // ActualWidth is updated asynchronously, so it needs to be offloaded in the Dispatcher.
             await Dispatcher.BeginInvoke(() =>
             {
+                if (!IsCurrent())
+                    return;
                 if (IsSidebar && PopupPlacementTarget != null)
                 {
                     // for sidebar
                     PopupVerticalOffset = (((ListBoxItem)PopupPlacementTarget).ActualHeight - ActualHeight) / 2;
                     PopupHorizontalOffset = -ActualWidth - 10;
+                    // 侧栏靠近顶部时限制弹窗位置，避免标题和关闭按钮移出窗口。
+                    var window = Window.GetWindow(PopupPlacementTarget);
+                    if (window != null)
+                    {
+                        var top = PopupPlacementTarget.TranslatePoint(new Point(0, 0), window).Y;
+                        PopupVerticalOffset = Math.Max(PopupVerticalOffset, 8 - top);
+                    }
                 }
                 else
                 {

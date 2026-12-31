@@ -18,26 +18,43 @@ namespace FlyleafLib.MediaPlayer;
 
 #nullable enable
 
-public unsafe class SubtitlesOCR
+public unsafe class SubtitlesOCR : IDisposable
 {
     private readonly Config.SubtitlesConfig _config;
-    private int _subNum;
+    private readonly int _subNum;
 
     private readonly CancellationTokenSource?[] _ctss;
     private readonly object[] _lockers;
-    private IOCRService? _ocrService;
+    private readonly object[] _cancelLockers;
+    private readonly IOCRService?[] _ocrServices;
+    private readonly Language?[] _languages;
+    private readonly SubOCREngineType[] _engines;
+    private readonly Func<SubOCREngineType, IOCRService> _createService;
+    private volatile bool _disposed;
 
-    public SubtitlesOCR(Config.SubtitlesConfig config, int subNum)
+    public SubtitlesOCR(Config.SubtitlesConfig config, int subNum) : this(config, subNum, engine => engine switch
+    {
+        SubOCREngineType.Tesseract => new TesseractOCRService(config),
+        SubOCREngineType.MicrosoftOCR => new MicrosoftOCRService(config),
+        _ => throw new InvalidOperationException(),
+    }) { }
+
+    internal SubtitlesOCR(Config.SubtitlesConfig config, int subNum, Func<SubOCREngineType, IOCRService> createService)
     {
         _config = config;
         _subNum = subNum;
 
         _lockers = new object[subNum];
         _ctss = new CancellationTokenSource[subNum];
+        _cancelLockers = new object[subNum];
+        _ocrServices = new IOCRService[subNum];
+        _languages = new Language[subNum];
+        _engines = new SubOCREngineType[subNum];
+        _createService = createService;
         for (int i = 0; i < subNum; i++)
         {
             _lockers[i] = new object();
-            _ctss[i] = new CancellationTokenSource();
+            _cancelLockers[i] = new object();
         }
     }
 
@@ -51,23 +68,31 @@ public unsafe class SubtitlesOCR
     {
         lang = GetLanguageWithFallback(subIndex, lang);
 
-        // Retaining engines will increase memory usage, so they are created and discarded on the fly.
-        IOCRService ocrService = _config[subIndex].OCREngine switch
+        TryCancelWait(subIndex);
+        lock (_lockers[subIndex])
         {
-            SubOCREngineType.Tesseract => new TesseractOCRService(_config),
-            SubOCREngineType.MicrosoftOCR => new MicrosoftOCRService(_config),
-            _ => throw new InvalidOperationException(),
-        };
-
-        if (!ocrService.TryInitialize(lang, out err))
-        {
-            return false;
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var engine = _config[subIndex].OCREngine;
+            IOCRService service = _createService(engine);
+            bool retained = false;
+            try
+            {
+                if (!service.TryInitialize(lang, out err))
+                    return false;
+                _ocrServices[subIndex]?.Dispose();
+                _ocrServices[subIndex] = service;
+                _languages[subIndex] = lang;
+                _engines[subIndex] = engine;
+                retained = true;
+                return true;
+            }
+            finally
+            {
+                // 初始化失败也要回收，不能影响另一条字幕的引擎。
+                if (!retained)
+                    service.Dispose();
+            }
         }
-
-        _ocrService = ocrService;
-
-        err = "";
-        return true;
     }
 
     /// <summary>
@@ -78,9 +103,6 @@ public unsafe class SubtitlesOCR
     /// <param name="startTime">Timestamp to start OCR</param>
     public void Do(int subIndex, List<SubtitleData> subs, TimeSpan? startTime = null)
     {
-        if (_ocrService == null)
-            throw new InvalidOperationException("ocrService is not initialized. you must call TryInitialize() first");
-
         if (subs.Count == 0 || !subs[0].IsBitmap)
             return;
 
@@ -89,56 +111,83 @@ public unsafe class SubtitlesOCR
 
         lock (_lockers[subIndex])
         {
-            // NOTE: important to dispose inside lock
-            using IOCRService ocrService = _ocrService;
-
-            _ctss[subIndex] = new CancellationTokenSource();
-
-            int startIndex = 0;
-            // Start OCR from the current playback point
-            if (startTime.HasValue)
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_languages[subIndex] == null)
+                throw new InvalidOperationException("OCR is not initialized. Call TryInitialize() first");
+            // 每条任务独占引擎；清空准备槽，避免下一次使用已释放的对象。
+            using IOCRService ocrService = TakeService(subIndex);
+            using var cts = new CancellationTokenSource();
+            lock (_cancelLockers[subIndex])
+                _ctss[subIndex] = cts;
+            try
             {
-                int match = subs.FindIndex(s => s.StartTime >= startTime);
-                if (match != -1)
+                int startIndex = 0;
+                // Start OCR from the current playback point
+                if (startTime.HasValue)
                 {
-                    // Do from 5 previous subtitles
-                    startIndex = Math.Max(0, match - 5);
-                }
-            }
-
-            for (int i = 0; i < subs.Count; i++)
-            {
-                if (_ctss[subIndex]!.Token.IsCancellationRequested)
-                {
-                    foreach (var sub in subs)
+                    int match = subs.FindIndex(s => s.StartTime >= startTime);
+                    if (match != -1)
                     {
-                        sub.Dispose();
+                        // Do from 5 previous subtitles
+                        startIndex = Math.Max(0, match - 5);
+                    }
+                }
+
+                for (int i = 0; i < subs.Count; i++)
+                {
+                    if (cts.IsCancellationRequested)
+                    {
+                        foreach (var sub in subs)
+                        {
+                            sub.Dispose();
+                        }
+
+                        break;
                     }
 
-                    break;
+                    int index = (startIndex + i) % subs.Count;
+
+                    SubtitleBitmapData? bitmap = subs[index].Bitmap;
+                    if (bitmap == null)
+                        continue;
+
+                    // TODO: L: If it's disposed, do I need to cancel it later?
+                    subs[index].Text = Process(ocrService, subIndex, bitmap);
+                    if (!string.IsNullOrEmpty(subs[index].Text))
+                    {
+                        // If OCR succeeds, dispose of it (if it fails, leave it so that it can be displayed in the sidebar).
+                        subs[index].Dispose();
+                    }
                 }
 
-                int index = (startIndex + i) % subs.Count;
-
-                SubtitleBitmapData? bitmap = subs[index].Bitmap;
-                if (bitmap == null)
-                    continue;
-
-                // TODO: L: If it's disposed, do I need to cancel it later?
-                subs[index].Text = Process(ocrService, subIndex, bitmap);
-                if (!string.IsNullOrEmpty(subs[index].Text))
+                if (!cts.IsCancellationRequested)
                 {
-                    // If OCR succeeds, dispose of it (if it fails, leave it so that it can be displayed in the sidebar).
-                    subs[index].Dispose();
+                    // TODO: L: Notify, express completion in some way
+                    Utils.PlayCompletionSound();
                 }
             }
-
-            if (!_ctss[subIndex]!.Token.IsCancellationRequested)
+            finally
             {
-                // TODO: L: Notify, express completion in some way
-                Utils.PlayCompletionSound();
+                lock (_cancelLockers[subIndex])
+                    _ctss[subIndex] = null;
             }
         }
+    }
+
+    private IOCRService TakeService(int subIndex)
+    {
+        var prepared = _ocrServices[subIndex];
+        _ocrServices[subIndex] = null;
+        if (prepared != null)
+            return prepared;
+        var service = _createService(_engines[subIndex]);
+        try
+        {
+            if (!service.TryInitialize(_languages[subIndex]!, out var error))
+                throw new InvalidOperationException(error);
+            return service;
+        }
+        catch { service.Dispose(); throw; }
     }
 
     private Language GetLanguageWithFallback(int subIndex, Language lang)
@@ -154,23 +203,18 @@ public unsafe class SubtitlesOCR
 
     public void TryCancelWait(int subIndex)
     {
-        if (_ctss[subIndex] != null)
-        {
-            // Cancel if preceding OCR is running
-            _ctss[subIndex]!.Cancel();
-
-            // Wait until it is canceled by taking a lock
-            lock (_lockers[subIndex])
-            {
-                _ctss[subIndex]?.Dispose();
-                _ctss[subIndex] = null;
-            }
-        }
+        // 取消与 CTS 释放使用同一把短锁，等待任务时不能持有它。
+        lock (_cancelLockers[subIndex])
+            _ctss[subIndex]?.Cancel();
+        lock (_lockers[subIndex]) { }
     }
 
     public static string Process(IOCRService ocrService, int subIndex, SubtitleBitmapData sub)
     {
-        (byte[] data, AVSubtitleRect rect) = sub.SubToBitmap(true);
+        // 换片/清理可能先于当前任务释放位图，避免继续处理失效缓存。
+        if (!sub.TrySubToBitmap(true, out var snapshot))
+            return string.Empty;
+        var (data, rect) = snapshot;
 
         int width = rect.w;
         int height = rect.h;
@@ -238,9 +282,23 @@ public unsafe class SubtitlesOCR
         }
     }
 
-    public void Reset(int subIndex)
+    public void Reset(int subIndex, bool releasePrepared = false)
     {
         TryCancelWait(subIndex);
+        if (releasePrepared)
+            lock (_lockers[subIndex])
+            {
+                _ocrServices[subIndex]?.Dispose();
+                _ocrServices[subIndex] = null;
+                _languages[subIndex] = null;
+            }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        for (int i = 0; i < _subNum; i++)
+            Reset(i, true);
     }
 }
 
@@ -300,7 +358,11 @@ public class TesseractOCRService : IOCRService
 
         _ocrEngine = new TesseractOCR.Engine(
             TesseractModel.ModelsDirectory,
-            model.Lang);
+            model.Lang)
+        {
+            // 每张位图是一个字幕文本块，避免整页分析漏掉日文行首。
+            DefaultPageSegMode = TesseractOCR.Enums.PageSegMode.SingleBlock
+        };
 
         bool isCJK = model.Lang is
             TesseractOCR.Enums.Language.Japanese or
@@ -326,7 +388,7 @@ public class TesseractOCRService : IOCRService
         using MemoryStream stream = new();
 
         // 32bit -> 24bit conversion
-        Bitmap converted = new Bitmap(bitmap.Width, bitmap.Height, PixelFormat.Format24bppRgb);
+        using Bitmap converted = new Bitmap(bitmap.Width, bitmap.Height, PixelFormat.Format24bppRgb);
         using (Graphics g = Graphics.FromImage(converted))
         {
             g.DrawImage(bitmap, 0, 0);

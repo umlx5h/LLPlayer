@@ -195,12 +195,19 @@
                                         Text="Open Context Menu" />
                                 </StackPanel>
 
-                                <StackPanel Orientation="Horizontal" Margin="0 0 0 10">
+                                <StackPanel Orientation="Horizontal" Margin="0 0 0 10"
+                                            Visibility="{Binding FL.Config.MouseMiddleClickToSeekSubtitle, Converter={StaticResource BooleanToVisibilityConv}}">
                                     <TextBlock
                                         Text="Wheel Click"
                                         Width="200" />
                                     <TextBlock
                                         Text="Seek to current subtitle if available" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" Margin="0 0 0 10"
+                                            Visibility="{Binding FL.Config.MouseCtrlMiddleClickToResetZoom, Converter={StaticResource BooleanToVisibilityConv}}">
+                                    <TextBlock Text="Ctrl + Wheel Click" Width="200" />
+                                    <TextBlock Text="Reset Zoom" />
                                 </StackPanel>
 
                                 <StackPanel Orientation="Horizontal" Margin="0 0 0 10">

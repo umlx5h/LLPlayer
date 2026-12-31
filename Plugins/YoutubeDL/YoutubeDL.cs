@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using FlyleafLib.MediaFramework.MediaDemuxer;
 using FlyleafLib.MediaFramework.MediaPlaylist;
 using FlyleafLib.MediaFramework.MediaStream;
@@ -48,6 +49,7 @@ public class YoutubeDL : PluginBase, IOpen, ISuggestExternalAudio, ISuggestExter
     bool                addingItem;
     string              dynamicOptions = "";
     bool                errGenericImpersonate;
+    volatile bool       verificationRequired;
     long                sessionId = -1; // same for playlists
     int                 retries;
 
@@ -221,6 +223,7 @@ public class YoutubeDL : PluginBase, IOpen, ISuggestExternalAudio, ISuggestExter
             sessionId       = -1;
             dynamicOptions  = "";
             errGenericImpersonate = false;
+            verificationRequired = false;
 
             if (watcher != null)
             {
@@ -450,26 +453,21 @@ public class YoutubeDL : PluginBase, IOpen, ISuggestExternalAudio, ISuggestExter
     }
     public void AddHeaders(ExternalStream extStream, Format fmt)
     {
+        // 复制请求头，避免修改多个流复用的解析结果。
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (fmt.http_headers != null)
-        {
-            if (fmt.http_headers.TryGetValue("User-Agent", out string value))
-            {
-                extStream.UserAgent = value;
-                fmt.http_headers.Remove("User-Agent");
-            }
+            foreach (var header in fmt.http_headers)
+                headers[header.Key] = header.Value;
+        if (headers.Remove("User-Agent", out string value))
+            extStream.UserAgent = value;
+        if (headers.Remove("Referer", out value))
+            extStream.Referrer = value;
 
-            if (fmt.http_headers.TryGetValue("Referer", out value))
-            {
-                extStream.Referrer = value;
-                fmt.http_headers.Remove("Referer");
-            }
-
-            extStream.HTTPHeaders = fmt.http_headers;
-
-            if (!string.IsNullOrEmpty(fmt.cookies))
-                extStream.HTTPHeaders.Add("Cookies", fmt.cookies);
-
-        }
+        extStream.HTTPHeaders = headers;
+        headers.Remove("Cookie", out var existing);
+        var cookies = YoutubeDLCookies.Convert(fmt.url, existing, fmt.cookies);
+        extStream.Cookies = cookies.Cookies;
+        extStream.CookiesRequireHttps = cookies.HttpsOnly;
     }
 
     public bool CanOpen()
@@ -500,6 +498,8 @@ public class YoutubeDL : PluginBase, IOpen, ISuggestExternalAudio, ISuggestExter
     }
     public OpenResults Open()
     {
+        string cookieFile = null;
+        TaskCompletionSource stderrCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
             lock (procLocker)
@@ -512,21 +512,20 @@ public class YoutubeDL : PluginBase, IOpen, ISuggestExternalAudio, ISuggestExter
 
                 Log.Debug($"Folder created ({workingDir})");
                 Directory.CreateDirectory(workingDir);
+                verificationRequired = false;
+                var browserSession = YouTubeVerification.IsYouTubeUrl(Playlist.Url) ? YouTubeVerification.Session : null;
+                if (browserSession != null)
+                {
+                    cookieFile = Path.Combine(workingDir, "youtube-session.txt");
+                    File.WriteAllText(cookieFile, browserSession.CookieText);
+                }
                 proc = new Process
                 {
                     EnableRaisingEvents = true,
 
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName        = Path.Combine(Engine.Plugins.Folder, Name, plugin_path),
-                        // TBR: --extractor-args "youtube:skip=dash" | --youtube-skip-dash-manifest deprecated
-                        Arguments       = $"{dynamicOptions}{Options["ExtraArguments"]} --no-check-certificate --skip-download --youtube-skip-dash-manifest --write-info-json -P \"{workingDir}\" \"{Playlist.Url}\" -o \"%(title).220B\"", // 418 max filename length
-                        CreateNoWindow  = true,
-                        UseShellExecute = false,
-                        WindowStyle     = ProcessWindowStyle.Hidden,
-                        RedirectStandardError   = true,
-                        RedirectStandardOutput  = Logger.CanDebug,
-                    }
+                    StartInfo = YoutubeDLProcess.Create(Path.Combine(Engine.Plugins.Folder, Name, plugin_path),
+                        Options["ExtraArguments"], dynamicOptions, workingDir, Playlist.Url, Logger.CanDebug,
+                        cookieFile, browserSession?.UserAgent)
                 };
 
                 proc.Exited += (o, e) =>
@@ -539,11 +538,17 @@ public class YoutubeDL : PluginBase, IOpen, ISuggestExternalAudio, ISuggestExter
                         proc.Close();
                         proc    = null;
                         procId  = -1;
+                        DeleteSessionFile(cookieFile);
                     }
                 };
 
                 proc.ErrorDataReceived += (o, e) =>
                 {
+                    if (e.Data == null)
+                    {
+                        stderrCompleted.TrySetResult();
+                        return;
+                    }
                     if (sessionId != Handler.OpenCounter || e.Data == null)
                         return;
 
@@ -551,6 +556,8 @@ public class YoutubeDL : PluginBase, IOpen, ISuggestExternalAudio, ISuggestExter
 
                     if (!errGenericImpersonate && e.Data.Contains("generic:impersonate"))
                         errGenericImpersonate = true;
+                    if (YouTubeVerification.IsVerificationMessage(e.Data))
+                        verificationRequired = true;
                 };
 
                 if (Logger.CanDebug)
@@ -605,6 +612,10 @@ public class YoutubeDL : PluginBase, IOpen, ISuggestExternalAudio, ISuggestExter
 
             if (Playlist.Items.Count == 0) // Allow fallback to default plugin in case of YT-DLP bug with windows filename (this affects proper direct URLs as well)
             {
+                // 进程退出事件可能先于最后一行 stderr 到达，等待其排空再判断验证错误。
+                stderrCompleted.Task.Wait(TimeSpan.FromSeconds(2));
+                if (verificationRequired && YouTubeVerification.IsYouTubeUrl(Playlist.Url))
+                    return new(YouTubeVerification.CreateError(Playlist.Url));
                 if (!errGenericImpersonate || retries > 0)
                     return null;
 
@@ -616,8 +627,21 @@ public class YoutubeDL : PluginBase, IOpen, ISuggestExternalAudio, ISuggestExter
             }
         }
         catch (Exception e) { Log.Error($"Open ({e.Message})"); return new(e.Message); }
+        finally
+        {
+            if (proc == null)
+                DeleteSessionFile(cookieFile);
+        }
 
         return new();
+    }
+
+    private static void DeleteSessionFile(string path)
+    {
+        if (path == null) return;
+        try { File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     public OpenResults OpenItem()

@@ -22,10 +22,13 @@ public partial class SettingsSubtitlesAction : UserControl
 public class SettingsSubtitlesActionVM : Bindable
 {
     public FlyleafManager FL { get; }
+    public DictionaryDownloadState DictionaryDownload { get; } = DictionaryDownloadState.Instance;
 
     public SettingsSubtitlesActionVM(FlyleafManager fl)
     {
         FL = fl;
+
+        DictionaryDownload.RefreshIfIdle();
 
         SelectedTranslateWordServiceType = FL.PlayerConfig.Subtitles.TranslateWordServiceType;
 
@@ -118,6 +121,60 @@ public class SettingsSubtitlesActionVM : Bindable
             FL.Config.Subs.PDICPipeExecutablePath = pdicPath;
         }
     });
+}
+
+// 设置页面重新打开时继续显示同一个下载任务。
+public sealed class DictionaryDownloadState : Bindable
+{
+    public static DictionaryDownloadState Instance { get; } = new();
+    private DictionaryDownloadState() => RefreshDictionaryStatus();
+    public void RefreshIfIdle() { if (!DictionaryInstalling) RefreshDictionaryStatus(); }
+    private readonly DictionaryInstaller _dictionary = new();
+    private CancellationTokenSource? _dictionaryCancellation;
+    private bool _dictionaryInstalling;
+    private string _dictionaryStatus = "";
+
+    public string DictionaryStatus { get => _dictionaryStatus; private set => Set(ref _dictionaryStatus, value); }
+    public bool DictionaryInstalling
+    {
+        get => _dictionaryInstalling;
+        set
+        {
+            if (!Set(ref _dictionaryInstalling, value)) return;
+            CmdInstallDictionary.RaiseCanExecuteChanged();
+            CmdCancelDictionary.RaiseCanExecuteChanged();
+            CmdRefreshDictionary.RaiseCanExecuteChanged();
+        }
+    }
+    public DelegateCommand CmdInstallDictionary => field ??= new DelegateCommand(async () => await InstallDictionaryAsync(),
+        () => !DictionaryInstalling && !File.Exists(_dictionary.DatabasePath));
+    public DelegateCommand CmdCancelDictionary => field ??= new DelegateCommand(() => _dictionaryCancellation?.Cancel(), () => DictionaryInstalling);
+    public DelegateCommand CmdRefreshDictionary => field ??= new DelegateCommand(RefreshDictionaryStatus, () => !DictionaryInstalling);
+
+    private void RefreshDictionaryStatus()
+    {
+        DictionaryStatus = File.Exists(_dictionary.DatabasePath) ? "本地词典文件已安装。" : "本地词典尚未安装。";
+        CmdInstallDictionary.RaiseCanExecuteChanged();
+    }
+
+    private async Task InstallDictionaryAsync()
+    {
+        DictionaryInstalling = true;
+        using var cancellation = new CancellationTokenSource();
+        _dictionaryCancellation = cancellation;
+        try
+        {
+            await _dictionary.InstallAsync(new Progress<string>(message => DictionaryStatus = message), cancellation.Token);
+        }
+        catch (OperationCanceledException) { DictionaryStatus = "词典安装已取消。"; }
+        catch (Exception ex) { DictionaryStatus = "词典安装失败：" + ex.Message; }
+        finally
+        {
+            _dictionaryCancellation = null;
+            DictionaryInstalling = false;
+        }
+    }
+
 }
 
 class DataGridRowOrderBehaviorMenuAction : DataGridRowOrderBehavior<IMenuAction>;

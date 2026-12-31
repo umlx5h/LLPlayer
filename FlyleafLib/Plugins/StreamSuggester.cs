@@ -108,6 +108,8 @@ public unsafe class StreamSuggester : PluginBase, ISuggestPlaylistItem, ISuggest
 
         var extStreams = Selected.ExternalSubtitlesStreamsAll
             .Where(x => (Config.Subtitles.OpenAutomaticSubs || !x.Automatic))
+            // 低相似度文件供手动选择，不作为自动回退字幕。
+            .Where(x => x.GetTag(nameof(OpenSubtitles)) is not LocalSubtitleCandidate candidate || candidate.Similarity >= .9)
             .OrderBy(x => x.Language.ToString())
             .ThenBy(x => x.Downloaded)
             .ThenBy(x => x.ManualDownloaded);
@@ -134,12 +136,13 @@ public unsafe class StreamSuggester : PluginBase, ISuggestPlaylistItem, ISuggest
     {
         var extStreams = Selected.ExternalSubtitlesStreamsAll
             .Where(x => (Config.Subtitles.OpenAutomaticSubs || !x.Automatic))
+            .Where(x => x.GetTag(nameof(OpenSubtitles)) is not LocalSubtitleCandidate candidate || candidate.Similarity >= .9)
             .OrderBy(x => x.Language.ToString())
             .ThenBy(x => x.Downloaded)
             .ThenBy(x => x.ManualDownloaded);
 
         foreach(var extStream in extStreams)
-            if (extStream.Language == Config.Subtitles.Languages[0])
+            if (extStream.Language == Config.Subtitles.PreferredPrimaryLanguage)
                 return extStream;
 
         return null;
@@ -147,7 +150,10 @@ public unsafe class StreamSuggester : PluginBase, ISuggestPlaylistItem, ISuggest
 
     public SubtitlesStream SuggestSubtitles(ObservableCollection<SubtitlesStream> streams, List<Language> langs)
     {
-        foreach(var lang in langs)
+        List<Language> preferred = [Config.Subtitles.PreferredPrimaryLanguage];
+        preferred.AddRange(langs.Where(language => language != Config.Subtitles.PreferredPrimaryLanguage));
+
+        foreach(var lang in preferred)
             foreach(var stream in streams)
                 if (lang == stream.Language)
                     return stream;

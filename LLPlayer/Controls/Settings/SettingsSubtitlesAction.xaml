@@ -40,6 +40,23 @@
                 FontWeight="Bold"
                 Margin="0 0 0 16" />
 
+            <GroupBox Header="Offline Dictionary">
+                <StackPanel>
+                    <TextBlock Text="ECDICT English-Chinese dictionary" FontWeight="Medium" />
+                    <TextBlock Text="Download from ECDICT and build the offline dictionary locally. Download: about 52 MB; allow at least 1 GB free space during installation." TextWrapping="Wrap" Margin="0 5 0 5" />
+                    <TextBlock>
+                        <Hyperlink Style="{StaticResource MyHyperLink}" NavigateUri="https://github.com/skywind3000/ECDICT" helpers:HyperlinkHelper.OpenInBrowser="True">ECDICT source and license</Hyperlink>
+                    </TextBlock>
+                    <TextBlock Text="{Binding DictionaryDownload.DictionaryStatus}" TextWrapping="Wrap" Margin="0 5 0 5" />
+                    <ProgressBar IsIndeterminate="True" Height="4" Margin="0 0 0 8" Visibility="{Binding DictionaryDownload.DictionaryInstalling, Converter={StaticResource BooleanToVisibilityConv}}" />
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="Download Dictionary" Command="{Binding DictionaryDownload.CmdInstallDictionary}" Style="{StaticResource MaterialDesignRaisedSecondaryButton}" />
+                        <Button Content="Cancel" Command="{Binding DictionaryDownload.CmdCancelDictionary}" Margin="10 0 0 0" />
+                        <Button Content="Refresh status" Command="{Binding DictionaryDownload.CmdRefreshDictionary}" Margin="10 0 0 0" />
+                    </StackPanel>
+                </StackPanel>
+            </GroupBox>
+
             <GroupBox Header="Word Translation Engine">
                 <StackPanel>
                     <StackPanel Orientation="Horizontal">

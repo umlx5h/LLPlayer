@@ -547,7 +547,7 @@ public class Subtitle : NotifyPropertyChanged
         _enabledASR = false;
 
         _player.SubtitlesASR.Reset(_subIndex);
-        _player.SubtitlesOCR.Reset(_subIndex);
+        _player.SubtitlesOCR.Reset(_subIndex, true);
         _player.SubtitlesManager[_subIndex].Reset();
 
         _player.SubtitleClear(_subIndex);
@@ -697,6 +697,8 @@ public class Subtitle : NotifyPropertyChanged
         var url = _player.AudioDecoder.Demuxer.Url;
         var type = _player.AudioDecoder.Demuxer.Type;
         var streamIndex = _player.AudioDecoder.AudioStream.StreamIndex;
+        // 在启动后台任务前复制当前音频请求参数，避免后续切换媒体时串用请求头。
+        var formatOptions = _player.AudioDecoder.Demuxer.GetOpenFormatOptions();
 
         TimeSpan curTime = new(_player.CurTime);
 
@@ -706,7 +708,7 @@ public class Subtitle : NotifyPropertyChanged
 
                 using (_player.SubtitlesManager[_subIndex].StartLoading())
                 {
-                    isDone = _player.SubtitlesASR.Execute(_subIndex, url, streamIndex, type, curTime);
+                    isDone = _player.SubtitlesASR.Execute(_subIndex, url, streamIndex, type, curTime, formatOptions);
                 }
 
                 if (!isDone)

@@ -199,6 +199,14 @@ public unsafe class Demuxer : RunThreadBase
     AVFormatContext.IOOpen  ioopen;
     AVFormatContext.IOOpen  ioopenDefault;
     AVDictionary*           avoptCopy;
+    Dictionary<string, string> openFormatOptions = [];
+
+    // 保存本次打开实际使用的参数，供 ASR 等独立读取器复制，避免丢失临时请求头。
+    internal Dictionary<string, string> GetOpenFormatOptions()
+    {
+        lock (lockFmtCtx)
+            return new(openFormatOptions);
+    }
     Dictionary<string, string>
                             queryParams;
     byte[]                  queryCachedBytes;
@@ -344,6 +352,7 @@ public unsafe class Demuxer : RunThreadBase
             DataStream          = null;
             queryParams         = null;
             queryCachedBytes    = null;
+            openFormatOptions.Clear();
 
             DisposePackets();
 
@@ -751,14 +760,14 @@ public unsafe class Demuxer : RunThreadBase
     {
         AVDictionary* avopt = null;
         var curOpt = Type == MediaType.Video ? Config.FormatOpt : (Type == MediaType.Audio ? Config.AudioFormatOpt : Config.SubtitlesFormatOpt);
-
-        if (curOpt != null)
-            foreach (var optKV in curOpt)
-                _ = av_dict_set(ref avopt, optKV.Key, optKV.Value, 0);
+        Dictionary<string, string> effectiveOptions = curOpt == null ? [] : new(curOpt);
 
         if (opt != null)
             foreach (var optKV in opt)
-                _ = av_dict_set(ref avopt, optKV.Key, optKV.Value, 0);
+                effectiveOptions[optKV.Key] = optKV.Value;
+
+        foreach (var optKV in effectiveOptions)
+            _ = av_dict_set(ref avopt, optKV.Key, optKV.Value, 0);
 
         if (Config.FormatOptToUnderlying)
             fixed(AVDictionary** ptr = &avoptCopy)
@@ -766,6 +775,9 @@ public unsafe class Demuxer : RunThreadBase
 
         fixed(AVFormatContext** fmtCtxPtr = &fmtCtx)
             ret = avformat_open_input(ref fmtCtx, url, inFmt, ref avopt);
+
+        if (ret >= 0)
+            openFormatOptions = effectiveOptions;
 
         if (avopt != null)
         {

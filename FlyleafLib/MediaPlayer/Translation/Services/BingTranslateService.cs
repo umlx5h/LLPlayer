@@ -1,7 +1,4 @@
-﻿using System.Diagnostics;
 using System.Net.Http;
-using System.Text.Encodings.Web;
-using System.Text.Json;
 
 namespace FlyleafLib.MediaPlayer.Translation.Services;
 
@@ -9,104 +6,105 @@ namespace FlyleafLib.MediaPlayer.Translation.Services;
 
 public class BingTranslateService : ITranslateService
 {
+    private static readonly Lazy<BingWebSession> GlobalSession = new(() => new(new Uri("https://www.bing.com/")));
+    private static readonly Lazy<BingWebSession> ChinaSession = new(() => new(new Uri("https://cn.bing.com/")));
     private readonly BingTranslateSettings _settings;
-
-    private const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36 Edg/136.0.0.0";
-    private readonly HttpClient _httpClient;
-
-    private string? _srcLang;
-    private string? _targetLang;
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
+    private readonly BingWebSession? _session;
+    private readonly EdgeBingTranslateService? _edgeService;
+    private readonly bool _ownsSession;
+    private string? _source, _target;
 
     public BingTranslateService(BingTranslateSettings settings)
     {
-        ServiceType = settings.ServiceType;
-
-        if (string.IsNullOrWhiteSpace(settings.Endpoint))
-        {
-            throw new TranslationConfigException(
-                $"Endpoint for {ServiceType} is not configured.");
-        }
-
+        ValidateTimeout(settings);
         _settings = settings;
-        _httpClient = new HttpClient
-        {
-            BaseAddress = new Uri(settings.Endpoint),
-            Timeout = TimeSpan.FromMilliseconds(settings.TimeoutMs)
-        };
-        _httpClient.DefaultRequestHeaders.Add("User-Agent", UserAgent);
+        var origin = NormalizeEndpoint(settings.Endpoint);
+        // Edge 默认走上游接口，已有 Bing 网页配置继续使用对应会话。
+        if (string.Equals(origin.Host, "edge.microsoft.com", StringComparison.OrdinalIgnoreCase))
+            _edgeService = new EdgeBingTranslateService(settings);
+        else
+            (_session, _ownsSession) = SelectSession(origin);
     }
 
-    public TranslateServiceType ServiceType { get; }
-
-    public void Dispose()
+    internal BingTranslateService(BingTranslateSettings settings, BingWebSession session)
     {
-        _httpClient.Dispose();
+        ValidateTimeout(settings);
+        _settings = settings;
+        _session = session;
     }
+
+    private static void ValidateTimeout(BingTranslateSettings settings)
+    {
+        if (settings.TimeoutMs <= 0) throw new TranslationConfigException("Bing translation timeout must be greater than zero.");
+    }
+
+    public TranslateServiceType ServiceType => TranslateServiceType.Bing;
 
     public void Initialize(Language src, TargetLanguage target)
     {
-        (TranslateLanguage srcLang, _) = this.TryGetLanguage(src, target);
+        if (_edgeService != null)
+        {
+            _edgeService.Initialize(src, target);
+            return;
+        }
 
-        _srcLang = AzureTranslateService.ToSourceCode(srcLang.ISO6391, _settings);
-        _targetLang = AzureTranslateService.ToTargetCode(target);
+        var (source, _) = this.TryGetLanguage(src, target);
+        _source = AzureTranslateService.ToSourceCode(source.ISO6391, _settings);
+        _target = AzureTranslateService.ToTargetCode(target);
     }
 
     public async Task<string> TranslateAsync(string text, CancellationToken token)
     {
-        if (_srcLang == null || _targetLang == null)
-        {
-            throw new InvalidOperationException("must be initialized");
-        }
-
-        string jsonResultString = "";
-        int statusCode = -1;
-
+        if (_edgeService != null)
+            return await _edgeService.TranslateAsync(text, token).ConfigureAwait(false);
+        if (_session == null || _source == null || _target == null) throw new InvalidOperationException("must be initialized");
+        token.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(text)) return text;
+        if (text.Length > 1000)
+            throw new TranslationServiceException("Bing translation supports up to 1000 characters per request. Select a shorter passage.");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(_settings.TimeoutMs);
         try
         {
-            string[] body = [text];
-
-            string jsonRequest = JsonSerializer.Serialize(body, JsonOptions);
-            using StringContent content = new(jsonRequest, Encoding.UTF8, "application/json");
-
-            string route = $"/translate/translatetext?isEnterpriseClient=false&from={_srcLang}&to={_targetLang}";
-
-            using HttpRequestMessage req = new(HttpMethod.Post, route);
-            req.Content = content;
-
-            using var result = await _httpClient.SendAsync(req, token).ConfigureAwait(false);
-            jsonResultString = await result.Content.ReadAsStringAsync(token).ConfigureAwait(false);
-
-            statusCode = (int)result.StatusCode;
-            result.EnsureSuccessStatusCode();
-
-            var responseData = JsonSerializer.Deserialize<AzureTranslateService.MicrosoftTranslateResponse[]>(jsonResultString);
-
-            Debug.Assert(responseData != null);
-            Debug.Assert(responseData.Length == 1, "must match the size of the request array");
-            Debug.Assert(responseData[0].translations.Length == 1, "must match the number of languages in 'to'");
-
-            return responseData[0].translations[0].text;
+            return await _session.TranslateAsync(text, _source, _target, timeout.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException ex)
-            when (!ex.Message.StartsWith("The request was canceled due to the configured HttpClient.Timeout"))
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw;
+            throw new TranslationServiceException("Bing translation timed out. Check the network and try again.");
         }
-        catch (Exception ex)
+        catch (HttpRequestException)
         {
-            throw new TranslationException($"Cannot request to {ServiceType}: {ex.Message}", ex)
-            {
-                Data =
-                {
-                    ["status_code"] = statusCode.ToString(),
-                    ["response"] = jsonResultString
-                }
-            };
+            throw new TranslationServiceException("Could not connect to Bing translation. Check the network and try again.");
         }
+    }
+
+    internal static Uri NormalizeEndpoint(string endpoint)
+    {
+        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
+            uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0)
+            throw new TranslationConfigException("Bing translation endpoint must be a valid HTTPS address.");
+        // 已保存的旧默认地址透明迁移；不改写用户配置，也不切换翻译提供方。
+        if ((uri.Host is "api-edge.cognitive.microsofttranslator.com" or "api.cognitive.microsofttranslator.com") && uri.AbsolutePath == "/")
+            return new Uri("https://www.bing.com/");
+        if (uri.AbsolutePath.TrimEnd('/') == "/translator")
+            return new Uri(uri.GetLeftPart(UriPartial.Authority) + "/");
+        return new Uri(uri.AbsoluteUri.TrimEnd('/') + "/");
+    }
+
+    private static (BingWebSession, bool) SelectSession(Uri origin)
+    {
+        // 共享的仅是同一站点公开网页会话，语言和文本仍由每个请求独立持有。
+        return origin.AbsoluteUri switch
+        {
+            "https://www.bing.com/" => (GlobalSession.Value, false),
+            "https://cn.bing.com/" => (ChinaSession.Value, false),
+            _ => (new BingWebSession(origin), true)
+        };
+    }
+
+    public void Dispose()
+    {
+        _edgeService?.Dispose();
+        if (_ownsSession) _session?.Dispose();
     }
 }

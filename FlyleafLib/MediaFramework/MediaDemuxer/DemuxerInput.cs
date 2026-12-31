@@ -25,4 +25,8 @@ public class DemuxerInput : NotifyPropertyChanged
     public string   UserAgent       { get; set; }
 
     public string   Referrer        { get; set; }
+
+    // 按域和路径保存 Cookie，避免把 Set-Cookie 属性拼进全局请求头。
+    public string   Cookies         { get; set; }
+    public bool     CookiesRequireHttps { get; set; }
 }

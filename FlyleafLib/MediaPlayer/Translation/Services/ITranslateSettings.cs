@@ -55,6 +55,8 @@ public class GoogleV1TranslateSettings : NotifyPropertyChanged, ITranslateSettin
                         {
                             // Apply changes in setting
                             Regions[pref.ISO6391] = pref.SelectedRegionMember.Code;
+                            // 区域字典变化也要通知划词缓存和在途请求。
+                            Raise(nameof(Regions));
                         }
                     };
                 }
@@ -149,6 +151,7 @@ public abstract class MicrosoftTranslateSettings : NotifyPropertyChanged, ITrans
                         {
                             // Apply changes in setting
                             Regions[pref.ISO6391] = pref.SelectedRegionMember.Code;
+                            Raise(nameof(Regions));
                         }
                     };
                 }

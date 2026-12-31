@@ -1,4 +1,5 @@
 ﻿using System.ComponentModel;
+using System.Windows;
 using System.Windows.Data;
 using FlyleafLib.MediaPlayer;
 using LLPlayer.Extensions;
@@ -100,6 +101,43 @@ public class SubtitlesSidebarVM : Bindable, IDisposable
     public DelegateCommand CmdShowDownloadSubsDialog => field ??= new(() =>
     {
         FL.Action.CmdOpenWindowSubsDownloader.Execute();
+    });
+
+    public DelegateCommand CmdSearchLocalSubtitles => field ??= new(async () =>
+    {
+        if (FL.Player.Playlist.Selected == null)
+            return;
+
+        var item = FL.Player.Playlist.Selected;
+        int before = item.ExternalSubtitlesStreamsAll.Count;
+
+        try
+        {
+            await Task.Run(() => FL.Player.decoder.SearchLocalSubtitles(force: true));
+            if (!ReferenceEquals(item, FL.Player.Playlist.Selected))
+                return;
+            int found = item.ExternalSubtitlesStreamsAll.Count - before;
+            string message = PlaybackFeedback.DescribeSearch(found, item.ExternalSubtitlesStreamsAll.Count,
+                FL.Player.decoder.LocalSubtitleSearchIssues);
+            await Application.Current.Dispatcher.InvokeAsync(() =>
+            {
+                if (!ReferenceEquals(item, FL.Player.Playlist.Selected))
+                    return;
+                FL.Player.OSDMessage = message;
+                FL.Player.Activity.RefreshFullActive();
+            }).Task;
+        }
+        catch (Exception ex)
+        {
+            await Application.Current.Dispatcher.InvokeAsync(() =>
+            {
+                if (!ReferenceEquals(item, FL.Player.Playlist.Selected))
+                    return;
+                FL.Player.OSDMessage = string.Format(UiLocalization.TranslateText("Local subtitle search failed: {0}"),
+                    PlaybackFeedback.DescribeError(ex.Message));
+                FL.Player.Activity.RefreshFullActive();
+            }).Task;
+        }
     });
 
     public DelegateCommand CmdShowExportSubsDialog => field ??= new(() =>

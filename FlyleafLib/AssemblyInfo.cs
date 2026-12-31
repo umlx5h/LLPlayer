@@ -1,5 +1,8 @@
 ﻿using System.Windows;
 
+// 仅向测试项目开放内部候选排序与诊断逻辑。
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("FlyleafLibTests")]
+
 [assembly: ThemeInfo(
     ResourceDictionaryLocation.None, //where theme specific resource dictionaries are located
                                      //(used if a resource is not found in the page,
