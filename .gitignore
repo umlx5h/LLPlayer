@@ -352,3 +352,7 @@ LLPlayer.Config.json
 
 # YT-DLP
 yt-dlp.exe
+
+# Downloaded by the release packaging action
+/LLPlayer/Assets/ggml-silero-*.bin
+/LLPlayer/Assets/license.silero-vad.txt

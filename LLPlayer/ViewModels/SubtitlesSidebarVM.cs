@@ -145,11 +145,6 @@ public class SubtitlesSidebarVM : Bindable, IDisposable
         FL.Action.CmdOpenWindowSubsExporter.Execute();
     });
 
-    public DelegateCommand CmdSwapSidebarPosition => field ??= new(() =>
-    {
-        FL.Config.SidebarLeft = !FL.Config.SidebarLeft;
-    });
-
     public DelegateCommand<int?> CmdSubPlay => field ??= new((index) =>
     {
         if (!index.HasValue)

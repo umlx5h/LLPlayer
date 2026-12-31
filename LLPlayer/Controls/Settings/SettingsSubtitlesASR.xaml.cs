@@ -31,6 +31,9 @@ public class SettingsSubtitlesASRVM : Bindable
     public FlyleafManager FL { get; }
     private readonly IDialogService _dialogService;
 
+    public DelegateCommand CmdResetVad => field ??= new(() =>
+        FL.PlayerConfig.Subtitles.WhisperCppConfig.Vad = new VadConfig());
+
     public SettingsSubtitlesASRVM(FlyleafManager fl, IDialogService dialogService)
     {
         FL = fl;

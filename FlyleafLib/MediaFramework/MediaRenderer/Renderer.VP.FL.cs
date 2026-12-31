@@ -10,6 +10,8 @@ using ID3D11Texture2D = Vortice.Direct3D11.ID3D11Texture2D;
 
 using FlyleafLib.MediaFramework.MediaFrame;
 
+#pragma warning disable CS0169 // Padding for 16-byte constant buffer alignment
+
 namespace FlyleafLib.MediaFramework.MediaRenderer;
 
 public unsafe partial class Renderer

@@ -1,6 +1,4 @@
-﻿using System.Collections.Generic;
-using System.Diagnostics;
-using System.IO;
+﻿using System.Diagnostics;
 using System.Text.Json.Serialization;
 using Whisper.net;
 using Whisper.net.LibraryLoader;
@@ -91,9 +89,54 @@ public class WhisperConfig : NotifyPropertyChanged
     }
 }
 
+/// <summary>
+/// Silero voice activity detection settings read when transcription starts.
+/// </summary>
+public class VadConfig : NotifyPropertyChanged
+{
+    /// <summary>Speech probability threshold. Lower values can admit quieter speech and more background noise.</summary>
+    public float Threshold { get; set => Set(ref field, MathF.Round(Math.Clamp(value, 0.01f, 0.99f), 2)); } = 0.45f;
+
+    /// <summary>Minimum length of a speech interval to keep, in milliseconds.</summary>
+    public int MinSpeechDurationMs { get; set => Set(ref field, Math.Clamp(value, 0, 2000)); } = 250;
+
+    /// <summary>Maximum speech length in milliseconds. Null leaves Whisper.net's limit unchanged.</summary>
+    public int? MaxSpeechDurationMs { get; set => Set(ref field, value is > 0 ? value : null); }
+
+    internal TimeSpan? MaxSpeechDuration => MaxSpeechDurationMs is int ms ? TimeSpan.FromMilliseconds(ms) : null;
+
+    /// <summary>Silence required to end a speech interval, in milliseconds.</summary>
+    public int MinSilenceDurationMs { get; set => Set(ref field, Math.Clamp(value, 0, 10000)); } = 3000;
+
+    /// <summary>Extra audio to retain on each side of detected speech, in milliseconds.</summary>
+    public int SpeechPaddingMs { get; set => Set(ref field, Math.Clamp(value, 0, 3000)); } = 900;
+
+    /// <summary>
+    /// Maximum gap in milliseconds that LLPlayer keeps between padded intervals in one ASR request.
+    /// Zero joins only touching or overlapping intervals.
+    /// </summary>
+    public int MergeGapMs { get; set => Set(ref field, Math.Clamp(value, 0, 10000)); }
+
+    /// <summary>Optional CPU thread count for speech detection only.</summary>
+    public int? Threads { get; set => Set(ref field, value is > 0 ? value : null); }
+
+    /// <summary>Optional zero-based GPU index for speech detection.</summary>
+    public int? GpuDevice { get; set => Set(ref field, value is >= 0 ? value : null); }
+
+    /// <summary>Requests GPU inference for VAD independently of the Whisper transcription device.</summary>
+    /// <remarks>Keep disabled by default. Whisper.net 1.9.6 with CUDA can abort the process during VAD initialization.</remarks>
+    public bool UseGpu { get; set => Set(ref field, value); }
+}
+
 // TODO: L: Add other options
 public class WhisperCppConfig : NotifyPropertyChanged
 {
+    /// <summary>Skip non-speech sections before whisper.cpp transcription to reduce hallucinations.</summary>
+    public bool UseVad { get; set => Set(ref field, value); } = true;
+
+    /// <summary>Detector and interval settings retained even when <see cref="UseVad"/> is disabled.</summary>
+    public VadConfig Vad { get; set => Set(ref field, value); } = new();
+
     public WhisperCppModel? Model
     {
         get;

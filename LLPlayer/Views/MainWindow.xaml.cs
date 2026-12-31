@@ -1,5 +1,8 @@
 ﻿using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -11,6 +14,8 @@ namespace LLPlayer.Views;
 
 public partial class MainWindow : Window
 {
+    public const double SplitterThickness = 3;
+
     public MainWindow()
     {
         // If this is not called first, the constructor of the other control will
@@ -22,6 +27,43 @@ public partial class MainWindow : Window
         SetWindowSize();
         SetTitleBarDarkMode(this);
         Loaded += (_, _) => Dispatcher.BeginInvoke(() => UiLocalization.ApplyTo(this), DispatcherPriority.Loaded);
+    }
+
+    private void SidebarPanel_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateSidebarLimits();
+    }
+
+    private void Sidebar_TargetUpdated(object sender, DataTransferEventArgs e)
+    {
+        if (e.Property == DockPanel.DockProperty && e.TargetObject == Sidebar)
+            UpdateSidebarLimits();
+    }
+
+    private void UpdateSidebarLimits()
+    {
+        bool horizontal = ((MainWindowVM)DataContext).FL.Config.IsSidebarLayoutHorizontal;
+        double extent = horizontal ? SidebarPanel.ActualWidth : SidebarPanel.ActualHeight;
+
+        // Keep the splitter accessible when the window shrinks below the saved sidebar size.
+        double available = Math.Max(0, extent - SplitterThickness);
+        Sidebar.MaxWidth = horizontal ? available : double.PositiveInfinity;
+        Sidebar.MaxHeight = horizontal ? double.PositiveInfinity : available;
+    }
+
+    private void SidebarSplitter_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        var config = ((MainWindowVM)DataContext).FL.Config;
+        if (config.IsSidebarLayoutHorizontal)
+        {
+            double delta = config.SidebarPosition == Dock.Left ? e.HorizontalChange : -e.HorizontalChange;
+            config.SidebarWidth = (int)Math.Clamp(Math.Round(Sidebar.ActualWidth + delta), 0, Sidebar.MaxWidth);
+        }
+        else
+        {
+            double delta = config.SidebarPosition == Dock.Top ? e.VerticalChange : -e.VerticalChange;
+            config.SidebarHeight = (int)Math.Clamp(Math.Round(Sidebar.ActualHeight + delta), 0, Sidebar.MaxHeight);
+        }
     }
 
     private void SetWindowSize()

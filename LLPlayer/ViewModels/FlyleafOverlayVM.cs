@@ -126,7 +126,7 @@ public class FlyleafOverlayVM : Bindable
     private bool _isLeftDragging;
     private Point _downPoint;
     private Point _downCursorPoint;
-    private long _downTick;
+    private long? _downTick;
     private System.Windows.Threading.DispatcherTimer? _singleClickTimer;
     private int _pendingSingleClicks;
     private bool _suppressNextMouseUp;
@@ -134,14 +134,16 @@ public class FlyleafOverlayVM : Bindable
     private void SurfaceOnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         // Support window dragging & play / pause toggle
-        if (Keyboard.Modifiers != ModifierKeys.None)
+        var modifiers = Keyboard.Modifiers;
+        if (modifiers is not (ModifierKeys.None or ModifierKeys.Shift))
             return;
 
         if (FL.FlyleafHost is not { IsResizing: false, IsPanMoving: false, IsDragMoving: false })
             return;
 
         Point downPoint = FL.FlyleafHost!.Surface.PointToScreen(default);
-        long downTick = Stopwatch.GetTimestamp();
+        // Shift allows window dragging for PowerToys FancyZones without triggering play/pause.
+        long? downTick = modifiers == ModifierKeys.None ? Stopwatch.GetTimestamp() : null;
 
         if (!FL.FlyleafHost.IsFullScreen && FL.FlyleafHost.Owner.WindowState == WindowState.Normal)
         {
@@ -218,7 +220,7 @@ public class FlyleafOverlayVM : Bindable
         _isLeftDragging = false;
     }
 
-    private void MouseLeftButtonUpAction(Point downPoint, long downTick)
+    private void MouseLeftButtonUpAction(Point downPoint, long? downTick)
     {
         if (_suppressNextMouseUp)
         {
@@ -226,11 +228,14 @@ public class FlyleafOverlayVM : Bindable
             return;
         }
 
+        if (downTick is null)
+            return;
+
         Point upPoint = FL.FlyleafHost!.Surface.PointToScreen(default);
 
         if (downPoint == upPoint // if not moved at all
             ||
-            Stopwatch.GetElapsedTime(downTick) <= TimeSpan.FromMilliseconds(200)
+            Stopwatch.GetElapsedTime(downTick.Value) <= TimeSpan.FromMilliseconds(200)
             &&                   // if click within 200ms and not so much moved
             Math.Abs(upPoint.X - downPoint.X) < 60 && Math.Abs(upPoint.Y - downPoint.Y) < 60)
         {

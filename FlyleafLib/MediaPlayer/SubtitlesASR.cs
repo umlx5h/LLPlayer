@@ -1,14 +1,8 @@
-﻿using System.Collections.Concurrent;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.IO;
+﻿using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
 using System.Threading.Channels;
-using System.Threading.Tasks;
 using CliWrap;
 using CliWrap.Builders;
 using CliWrap.EventStream;
@@ -16,10 +10,10 @@ using FlyleafLib;
 using FlyleafLib.MediaFramework.MediaDecoder;
 using FlyleafLib.MediaFramework.MediaDemuxer;
 using FlyleafLib.MediaFramework.MediaStream;
+using FlyleafLib.MediaPlayer.ASR;
 using Whisper.net;
 using Whisper.net.LibraryLoader;
 using Whisper.net.Logger;
-using static FlyleafLib.Logger;
 
 namespace FlyleafLib.MediaPlayer;
 
@@ -206,19 +200,39 @@ public class SubtitlesASR : NotifyPropertyChanged
             try
             {
             using AudioReader reader = new(_config, subIndex);
-            reader.Open(url, streamIndex, type, cts.Token, formatOptions);
-
-            if (cts.Token.IsCancellationRequested)
+            var token = cts.Token;
+            var engine = _config.Subtitles.ASREngine;
+            int subtitleCount = 0;
+            long started = Stopwatch.GetTimestamp();
+            bool completed = false;
+            try
             {
-                return true;
+                reader.Open(url, streamIndex, type, token, formatOptions);
+                if (token.IsCancellationRequested)
+                    return true;
+
+                reader.ReadAll(curTime, AddSubtitle, token, runControl);
+                completed = true;
+            }
+            finally
+            {
+                if (CanDebug)
+                {
+                    var elapsed = Stopwatch.GetElapsedTime(started);
+                    string status = token.IsCancellationRequested ? "canceled" : completed ? "completed" : "failed";
+                    Log.Debug($"Subtitle generation {status} (engine: {engine}, subtitles: {subtitleCount}, elapsed: {elapsed})");
+                }
             }
 
-            reader.ReadAll(curTime, data =>
+            void AddSubtitle(SubtitleASRData data)
             {
-                if (cts.Token.IsCancellationRequested)
+                if (token.IsCancellationRequested)
                 {
                     return;
                 }
+
+                if (++subtitleCount == 1 && CanDebug)
+                    Log.Debug($"First subtitle generated (engine: {engine}, elapsed: {Stopwatch.GetElapsedTime(started)})");
 
                 runControl.ExecuteWhenRunning(() =>
                 {
@@ -258,9 +272,9 @@ public class SubtitlesASR : NotifyPropertyChanged
                         }
                     }
                 });
-            }, cts.Token, runControl);
+            }
 
-            if (!cts.Token.IsCancellationRequested)
+            if (!token.IsCancellationRequested)
             {
                 // TODO: L: Notify, express completion in some way
                 Utils.PlayCompletionSound();
@@ -599,8 +613,6 @@ public class AudioReader : IDisposable
         _isFile = File.Exists(url);
     }
 
-    private record struct AudioChunk(MemoryStream Stream, int ChunkNumber, TimeSpan Start, TimeSpan End);
-
     /// <summary>
     /// Extract audio files in WAV format and run Whisper
     /// </summary>
@@ -671,12 +683,7 @@ public class AudioReader : IDisposable
             if (runControl != null)
                 await runControl.WaitUntilResumedAsync(token);
 
-            await using IASRService asrService = _config.Subtitles.ASREngine switch
-            {
-                SubASREngineType.WhisperCpp => new WhisperCppASRService(_config),
-                SubASREngineType.FasterWhisper => new FasterWhisperASRService(_config),
-                _ => throw new InvalidOperationException()
-            };
+            await using IASRService asrService = CreateASRService();
 
             while (await channel.Reader.WaitToReadAsync(token))
             {
@@ -699,23 +706,27 @@ public class AudioReader : IDisposable
                     //    chunk.Stream.Position = 0;
                     //}
 
-                    await foreach (var data in asrService.Do(chunk.Stream, token))
+                    long recognitionStarted = Stopwatch.GetTimestamp();
+                    await foreach (ASRSegment data in asrService.TranscribeAsync(chunk, token))
                     {
                         if (runControl != null)
                             await runControl.WaitUntilResumedAsync(token);
 
-                        TimeSpan start = chunk.Start.Add(data.start);
-                        TimeSpan end = chunk.Start.Add(data.end);
+                        TimeSpan start = chunk.Start.Add(data.Start);
+                        TimeSpan end = chunk.Start.Add(data.End);
                         if (end > chunk.End)
                         {
                             // Shorten by 20 ms to prevent the next subtitle from being covered
                             end = chunk.End.Subtract(TimeSpan.FromMilliseconds(20));
                         }
 
+                        if (end <= start)
+                            continue;
+
                         SubtitleASRData subData = new()
                         {
-                            Text = data.text,
-                            Language = data.language,
+                            Text = data.Text,
+                            Language = data.Language,
                             StartTime = start,
                             EndTime = end,
 #if DEBUG
@@ -728,10 +739,12 @@ public class AudioReader : IDisposable
                         if (CanDebug) Log.Debug(string.Format("{0}->{1} ({2}->{3}): {4}",
                             start, end,
                             chunk.Start, chunk.End,
-                            data.text));
+                            data.Text));
 
                         addSub(subData);
                     }
+                    if (CanDebug) Log.Debug(
+                        $"Chunk transcription completed (chunkNo: {chunk.ChunkNumber}, elapsed: {Stopwatch.GetElapsedTime(recognitionStarted)})");
                 }
                 finally
                 {
@@ -783,7 +796,7 @@ public class AudioReader : IDisposable
             MemoryStream waveStream = new(); // MemoryStream does not need to be disposed for releasing memory
             TimeSpan waveDuration = TimeSpan.Zero; // for logging
 
-            const int waveHeaderSize = 44;
+            const int waveHeaderSize = ASRWaveUtil.HeaderSize;
 
             // Stream processing is performed by dividing the audio by a certain size and passing it to whisper.
             long chunkSize = _config.Subtitles.ASRChunkSize;
@@ -792,7 +805,7 @@ public class AudioReader : IDisposable
             Stopwatch chunkSw = new();
             chunkSw.Start();
 
-            WriteWavHeader(waveStream, targetSampleRate, targetChannel);
+            ASRWaveUtil.WriteWavHeader(waveStream, targetSampleRate, targetChannel);
 
             int chunkCnt = 0;
             TimeSpan? chunkStart = null;
@@ -914,7 +927,7 @@ public class AudioReader : IDisposable
                         if (CanInfo) Log.Info(
                             $"Process chunk (chunkNo: {chunkCnt}, sizeMB: {waveStream.Length / 1024 / 1024}, duration: {waveDuration}, elapsed: {chunkSw.Elapsed})");
 
-                        UpdateWavHeader(waveStream);
+                        ASRWaveUtil.UpdateWavHeader(waveStream);
 
                         AudioChunk chunk = new(waveStream, chunkCnt, chunkStart.Value, chunkEnd);
 
@@ -928,7 +941,7 @@ public class AudioReader : IDisposable
                         else
                             waveStream = new MemoryStream();
 
-                        WriteWavHeader(waveStream, targetSampleRate, targetChannel);
+                        ASRWaveUtil.WriteWavHeader(waveStream, targetSampleRate, targetChannel);
                         waveDuration = TimeSpan.Zero;
 
                         chunkStart = null;
@@ -950,7 +963,7 @@ public class AudioReader : IDisposable
                 if (CanInfo) Log.Info(
                     $"Process last chunk (chunkNo: {chunkCnt}, sizeMB: {waveStream.Length / 1024 / 1024}, duration: {waveDuration}, elapsed: {chunkSw.Elapsed})");
 
-                UpdateWavHeader(waveStream);
+                ASRWaveUtil.UpdateWavHeader(waveStream);
 
                 AudioChunk chunk = new(waveStream, chunkCnt, chunkStart!.Value, chunkEnd);
 
@@ -961,32 +974,32 @@ public class AudioReader : IDisposable
         }
     }
 
-    private static void WriteWavHeader(Stream stream, int sampleRate, int channels)
+    private IASRService CreateASRService()
     {
-        using BinaryWriter writer = new(stream, Encoding.UTF8, true);
-        writer.Write(['R', 'I', 'F', 'F']);
-        writer.Write(0); // placeholder for file size
-        writer.Write(['W', 'A', 'V', 'E']);
-        writer.Write(['f', 'm', 't', ' ']);
-        writer.Write(16); // PCM header size
-        writer.Write((short)1); // PCM format
-        writer.Write((short)channels);
-        writer.Write(sampleRate);
-        writer.Write(sampleRate * channels * 2); // Byte rate
-        writer.Write((short)(channels * 2)); // Block align
-        writer.Write((short)16); // Bits per sample
-        writer.Write(['d', 'a', 't', 'a']);
-        writer.Write(0); // placeholder for data size
-    }
+        var subtitles = _config.Subtitles;
+        // Faster-Whisper-XXL already applies its own VAD by default. Avoid filtering the audio twice.
+        if (subtitles.ASREngine == SubASREngineType.FasterWhisper)
+            return new FasterWhisperASRService(_config);
+        if (subtitles.ASREngine != SubASREngineType.WhisperCpp)
+            throw new InvalidOperationException();
 
-    private static void UpdateWavHeader(Stream stream)
-    {
-        long fileSize = stream.Length;
-        stream.Seek(4, SeekOrigin.Begin);
-        stream.Write(BitConverter.GetBytes((int)(fileSize - 8)), 0, 4);
-        stream.Seek(40, SeekOrigin.Begin);
-        stream.Write(BitConverter.GetBytes((int)(fileSize - 44)), 0, 4);
-        stream.Position = 0;
+        var service = new WhisperCppASRService(_config);
+        if (!subtitles.WhisperCppConfig.UseVad)
+            return service;
+
+        try
+        {
+            var vad = subtitles.WhisperCppConfig.Vad;
+            return new VadASRService(service, new SileroVadDetector(vad), TimeSpan.FromMilliseconds(vad.MergeGapMs),
+                vad.MaxSpeechDuration);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (CanWarn) Log.Warn($"VAD unavailable, continuing without it: {ex}");
+            subtitles.player?.RaiseKnownErrorOccurred(
+                "Could not load Silero VAD. Transcription will continue without VAD.", KnownErrorType.ASR);
+            return service;
+        }
     }
 
     private byte[] _sampledBuf = [];
@@ -1133,9 +1146,18 @@ public class AudioReader : IDisposable
     }
 }
 
+/// <summary>
+/// A WAV stream with absolute media timestamps. The caller owns the stream and may
+/// reuse it after enumeration. Slices retain the original chunk number.
+/// </summary>
+public readonly record struct AudioChunk(MemoryStream Stream, int ChunkNumber, TimeSpan Start, TimeSpan End);
+
+/// <summary>Recognition result with timestamps relative to the input chunk's start.</summary>
+public readonly record struct ASRSegment(string Text, TimeSpan Start, TimeSpan End, string Language);
+
 public interface IASRService : IAsyncDisposable
 {
-    public IAsyncEnumerable<(string text, TimeSpan start, TimeSpan end, string language)> Do(MemoryStream waveStream, CancellationToken token);
+    public IAsyncEnumerable<ASRSegment> TranscribeAsync(AudioChunk chunk, CancellationToken token);
 }
 
 // https://github.com/sandrohanea/whisper.net
@@ -1197,7 +1219,7 @@ public class WhisperCppASRService : IASRService
         _logger.Dispose();
     }
 
-    public async IAsyncEnumerable<(string text, TimeSpan start, TimeSpan end, string language)> Do(MemoryStream waveStream, [EnumeratorCancellation] CancellationToken token)
+    public async IAsyncEnumerable<ASRSegment> TranscribeAsync(AudioChunk chunk, [EnumeratorCancellation] CancellationToken token)
     {
         // If language detection is on, set detected language manually
         // TODO: L: Currently this is set because language information is managed for the entire subtitle,
@@ -1207,7 +1229,7 @@ public class WhisperCppASRService : IASRService
             _processor.ChangeLanguage(_detectedLanguage);
         }
 
-        await foreach (var result in _processor.ProcessAsync(waveStream, token).ConfigureAwait(false))
+        await foreach (var result in _processor.ProcessAsync(chunk.Stream, token).ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
 
@@ -1218,7 +1240,7 @@ public class WhisperCppASRService : IASRService
 
             string text = result.Text.Trim(); // remove leading whitespace
 
-            yield return (text, result.Start, result.End, result.Language);
+            yield return new(text, result.Start, result.End, result.Language);
         }
     }
 }
@@ -1347,7 +1369,7 @@ public partial class FasterWhisperASRService : IASRService
         }
     }
 
-    public async IAsyncEnumerable<(string text, TimeSpan start, TimeSpan end, string language)> Do(MemoryStream waveStream, [EnumeratorCancellation] CancellationToken token)
+    public async IAsyncEnumerable<ASRSegment> TranscribeAsync(AudioChunk chunk, [EnumeratorCancellation] CancellationToken token)
     {
         string tempFilePath = Path.GetTempFileName();
         // because no output option
@@ -1356,7 +1378,7 @@ public partial class FasterWhisperASRService : IASRService
         // write WAV to tmp folder
         await using (FileStream fileStream = new(tempFilePath, FileMode.Create, FileAccess.Write))
         {
-            waveStream.WriteTo(fileStream);
+            chunk.Stream.WriteTo(fileStream);
         }
 
         CancellationTokenSource forceCts = new();
@@ -1464,7 +1486,7 @@ public partial class FasterWhisperASRService : IASRService
                 // because some languages have leading spaces
                 string text = lineSpan[textRange].Trim().ToString();
 
-                yield return (text, start, end, _isLanguageDetect ? _detectedLanguage! : _manualLanguage);
+                yield return new(text, start, end, _isLanguageDetect ? _detectedLanguage! : _manualLanguage);
 
                 if (!oneSuccess)
                 {

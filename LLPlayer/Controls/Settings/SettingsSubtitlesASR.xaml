@@ -216,6 +216,219 @@
                                         Command="{Binding CmdDownloadModel}" />
                                 </StackPanel>
 
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Width="200">
+                                        Enable VAD
+                                        <InlineUIContainer BaselineAlignment="Center" Cursor="Help">
+                                            <ToolTipService.ToolTip>
+                                                <TextBlock
+                                                    Text="Use Silero Voice Activity Detection (VAD) to skip non-speech sections before transcription. This can reduce hallucinations and repeated subtitles."
+                                                    TextWrapping="Wrap"
+                                                    MaxWidth="400" />
+                                            </ToolTipService.ToolTip>
+                                            <materialDesign:PackIcon
+                                                Kind="Information"
+                                                Width="16" Height="16"
+                                                Margin="4 0 0 0" />
+                                        </InlineUIContainer>
+                                    </TextBlock>
+                                    <ToggleButton AutomationProperties.Name="Enable VAD"
+                                                  IsChecked="{Binding FL.PlayerConfig.Subtitles.WhisperCppConfig.UseVad}" />
+                                </StackPanel>
+
+                                <Expander Header="VAD settings" IsEnabled="{Binding FL.PlayerConfig.Subtitles.WhisperCppConfig.UseVad}">
+                                    <StackPanel Margin="12 0 12 8">
+                                        <StackPanel DataContext="{Binding FL.PlayerConfig.Subtitles.WhisperCppConfig.Vad}">
+                                            <DockPanel>
+                                                <TextBlock Width="170">
+                                                    Speech threshold
+                                                    <InlineUIContainer BaselineAlignment="Center" Cursor="Help">
+                                                        <ToolTipService.ToolTip>
+                                                            <TextBlock
+                                                                Text="Lower values can catch quieter speech but may include more background noise."
+                                                                TextWrapping="Wrap"
+                                                                MaxWidth="400" />
+                                                        </ToolTipService.ToolTip>
+                                                        <materialDesign:PackIcon
+                                                            Kind="Information"
+                                                            Width="16" Height="16"
+                                                            Margin="4 0 0 0" />
+                                                    </InlineUIContainer>
+                                                </TextBlock>
+                                                <TextBlock DockPanel.Dock="Right" Width="85" TextAlignment="Right"
+                                                           Text="{Binding Threshold, StringFormat={}{0:F2}}" />
+                                                <Slider Minimum="0.01" Maximum="0.99" TickFrequency="0.01" IsSnapToTickEnabled="True"
+                                                        SmallChange="0.01" LargeChange="0.1" Value="{Binding Threshold}" />
+                                            </DockPanel>
+                                            <DockPanel>
+                                                <TextBlock Width="170">
+                                                    Minimum speech
+                                                    <InlineUIContainer BaselineAlignment="Center" Cursor="Help">
+                                                        <ToolTipService.ToolTip>
+                                                            <TextBlock
+                                                                Text="Ignore speech shorter than this duration. Lower it for brief replies."
+                                                                TextWrapping="Wrap"
+                                                                MaxWidth="400" />
+                                                        </ToolTipService.ToolTip>
+                                                        <materialDesign:PackIcon
+                                                            Kind="Information"
+                                                            Width="16" Height="16"
+                                                            Margin="4 0 0 0" />
+                                                    </InlineUIContainer>
+                                                </TextBlock>
+                                                <TextBlock DockPanel.Dock="Right" Width="85" TextAlignment="Right"
+                                                           Text="{Binding MinSpeechDurationMs, StringFormat={}{0} ms}" />
+                                                <Slider Minimum="0" Maximum="2000" TickFrequency="10" IsSnapToTickEnabled="True"
+                                                        SmallChange="10" LargeChange="100" Value="{Binding MinSpeechDurationMs}" />
+                                            </DockPanel>
+                                            <DockPanel>
+                                                <TextBlock Width="170">
+                                                    Minimum silence
+                                                    <InlineUIContainer BaselineAlignment="Center" Cursor="Help">
+                                                        <ToolTipService.ToolTip>
+                                                            <TextBlock
+                                                                Text="Wait for this much silence before splitting speech into separate sections."
+                                                                TextWrapping="Wrap"
+                                                                MaxWidth="400" />
+                                                        </ToolTipService.ToolTip>
+                                                        <materialDesign:PackIcon
+                                                            Kind="Information"
+                                                            Width="16" Height="16"
+                                                            Margin="4 0 0 0" />
+                                                    </InlineUIContainer>
+                                                </TextBlock>
+                                                <TextBlock DockPanel.Dock="Right" Width="85" TextAlignment="Right"
+                                                           Text="{Binding MinSilenceDurationMs, StringFormat={}{0} ms}" />
+                                                <Slider Minimum="0" Maximum="10000" TickFrequency="50" IsSnapToTickEnabled="True"
+                                                        SmallChange="50" LargeChange="500" Value="{Binding MinSilenceDurationMs}" />
+                                            </DockPanel>
+                                            <DockPanel>
+                                                <TextBlock Width="170">
+                                                    Speech padding
+                                                    <InlineUIContainer BaselineAlignment="Center" Cursor="Help">
+                                                        <ToolTipService.ToolTip>
+                                                            <TextBlock
+                                                                Text="Keep extra audio before and after each speech section."
+                                                                TextWrapping="Wrap"
+                                                                MaxWidth="400" />
+                                                        </ToolTipService.ToolTip>
+                                                        <materialDesign:PackIcon
+                                                            Kind="Information"
+                                                            Width="16" Height="16"
+                                                            Margin="4 0 0 0" />
+                                                    </InlineUIContainer>
+                                                </TextBlock>
+                                                <TextBlock DockPanel.Dock="Right" Width="85" TextAlignment="Right"
+                                                           Text="{Binding SpeechPaddingMs, StringFormat={}{0} ms}" />
+                                                <Slider Minimum="0" Maximum="3000" TickFrequency="10" IsSnapToTickEnabled="True"
+                                                        SmallChange="10" LargeChange="100" Value="{Binding SpeechPaddingMs}" />
+                                            </DockPanel>
+                                            <DockPanel>
+                                                <TextBlock Width="170">
+                                                    Merge gap
+                                                    <InlineUIContainer BaselineAlignment="Center" Cursor="Help">
+                                                        <ToolTipService.ToolTip>
+                                                            <TextBlock
+                                                                Text="Join sections separated by this much time or less after padding. Set to zero to merge only touching or overlapping sections."
+                                                                TextWrapping="Wrap"
+                                                                MaxWidth="400" />
+                                                        </ToolTipService.ToolTip>
+                                                        <materialDesign:PackIcon
+                                                            Kind="Information"
+                                                            Width="16" Height="16"
+                                                            Margin="4 0 0 0" />
+                                                    </InlineUIContainer>
+                                                </TextBlock>
+                                                <TextBlock DockPanel.Dock="Right" Width="85" TextAlignment="Right"
+                                                           Text="{Binding MergeGapMs, StringFormat={}{0} ms}" />
+                                                <Slider Minimum="0" Maximum="10000" TickFrequency="50" IsSnapToTickEnabled="True"
+                                                        SmallChange="50" LargeChange="500" Value="{Binding MergeGapMs}" />
+                                            </DockPanel>
+
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Width="170">
+                                                    Maximum speech (ms)
+                                                    <InlineUIContainer BaselineAlignment="Center" Cursor="Help">
+                                                        <ToolTipService.ToolTip>
+                                                            <TextBlock
+                                                                Text="Split long speech sections after this many milliseconds. Leave blank for no limit."
+                                                                TextWrapping="Wrap"
+                                                                MaxWidth="400" />
+                                                        </ToolTipService.ToolTip>
+                                                        <materialDesign:PackIcon
+                                                            Kind="Information"
+                                                            Width="16" Height="16"
+                                                            Margin="4 0 0 0" />
+                                                    </InlineUIContainer>
+                                                </TextBlock>
+                                                <TextBox Width="100" materialDesign:HintAssist.Hint="Default"
+                                                         helpers:TextBoxHelper.OnlyNumeric="Uint"
+                                                         Text="{Binding MaxSpeechDurationMs, Converter={StaticResource NullableIntConv}}" />
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Width="170">
+                                                    VAD threads
+                                                    <InlineUIContainer BaselineAlignment="Center" Cursor="Help">
+                                                        <ToolTipService.ToolTip>
+                                                            <TextBlock
+                                                                Text="Number of CPU threads for speech detection. Leave blank to use the runtime default."
+                                                                TextWrapping="Wrap"
+                                                                MaxWidth="400" />
+                                                        </ToolTipService.ToolTip>
+                                                        <materialDesign:PackIcon
+                                                            Kind="Information"
+                                                            Width="16" Height="16"
+                                                            Margin="4 0 0 0" />
+                                                    </InlineUIContainer>
+                                                </TextBlock>
+                                                <TextBox Width="100" materialDesign:HintAssist.Hint="Default"
+                                                         helpers:TextBoxHelper.OnlyNumeric="Uint"
+                                                         Text="{Binding Threads, Converter={StaticResource NullableIntConv}}" />
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Width="170">
+                                                    Use GPU for VAD
+                                                    <InlineUIContainer BaselineAlignment="Center" Cursor="Help">
+                                                        <ToolTipService.ToolTip>
+                                                            <TextBlock
+                                                                Text="Enabling GPU speech detection can crash Whisper.net 1.9.6 with CUDA."
+                                                                TextWrapping="Wrap"
+                                                                MaxWidth="400" />
+                                                        </ToolTipService.ToolTip>
+                                                        <materialDesign:PackIcon
+                                                            Kind="Information"
+                                                            Width="16" Height="16"
+                                                            Margin="4 0 0 0" />
+                                                    </InlineUIContainer>
+                                                </TextBlock>
+                                                <ToggleButton AutomationProperties.Name="Use GPU for VAD"
+                                                              IsChecked="{Binding UseGpu}" />
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" IsEnabled="{Binding UseGpu}">
+                                                <TextBlock Width="170">
+                                                    VAD GPU device
+                                                    <InlineUIContainer BaselineAlignment="Center" Cursor="Help">
+                                                        <ToolTipService.ToolTip>
+                                                            <TextBlock
+                                                                Text="Zero-based GPU index for speech detection only."
+                                                                TextWrapping="Wrap"
+                                                                MaxWidth="400" />
+                                                        </ToolTipService.ToolTip>
+                                                        <materialDesign:PackIcon
+                                                            Kind="Information"
+                                                            Width="16" Height="16"
+                                                            Margin="4 0 0 0" />
+                                                    </InlineUIContainer>
+                                                </TextBlock>
+                                                <TextBox Width="100" materialDesign:HintAssist.Hint="Default"
+                                                         helpers:TextBoxHelper.OnlyNumeric="Uint"
+                                                         Text="{Binding GpuDevice, Converter={StaticResource NullableIntConv}}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <Button HorizontalAlignment="Right" Content="Reset VAD settings" Command="{Binding CmdResetVad}" />
+                                    </StackPanel>
+                                </Expander>
+
                                 <StackPanel Orientation="Horizontal" Visibility="{Binding FL.PlayerConfig.Subtitles.WhisperCppConfig.IsEnglishModel, Converter={StaticResource BooleanToVisibilityConv}}">
                                     <TextBlock
                                         Width="200">

@@ -25,11 +25,11 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3912.50" />
     <PackageReference Include="Prism.DryIoc" Version="9.0.537" />
     <PackageReference Include="Squid-Box.SevenZipSharp.Lite" Version="1.6.2.24" />
-    <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
-    <PackageReference Include="Whisper.net.Runtime.Cuda.Windows" Version="1.9.1" />
-    <PackageReference Include="Whisper.net.Runtime.NoAvx" Version="1.9.1" />
-    <PackageReference Include="Whisper.net.Runtime.OpenVino" Version="1.9.1" />
-    <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.1" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime.Cuda.Windows" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime.NoAvx" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime.OpenVino" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.6" />
   </ItemGroup>
 
   <ItemGroup>
@@ -38,6 +38,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- https://huggingface.co/ggml-org/whisper-vad (Silero VAD, MIT) -->
+    <Content Include="Assets\license.silero-vad.txt" Condition="Exists('Assets\license.silero-vad.txt')"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Assets\ggml-silero-*.bin"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\docs\dictionary\ECDICT-LICENSE" Link="DictionaryNotices\ECDICT-LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\docs\dictionary\ECDICT-lemma-NOTICE.txt" Link="DictionaryNotices\ECDICT-lemma-NOTICE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\docs\dictionary\source-manifest.json" Link="DictionaryNotices\source-manifest.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
@@ -65,5 +70,17 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>
+
+  <!-- Native DLLs supplied as content can be dropped by the .NET 11 single-file bundler (NETSDK1236).
+       https://github.com/dotnet/sdk/issues/56308 -->
+  <Target Name="KeepNativeLibrariesExternal" BeforeTargets="_ComputeFilesToBundle"
+          Condition="'$(PublishSingleFile)' == 'true'">
+    <ItemGroup>
+      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)"
+          Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '^(runtimes|x64|x86|lib)[\\/].*\.dll$'))">
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
 
 </Project>
